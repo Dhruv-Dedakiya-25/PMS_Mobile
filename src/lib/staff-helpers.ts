@@ -10,6 +10,8 @@ import type {
   StaffTenant,
   StaffUnit,
 } from '@/api/staff';
+import { languageByCode } from '@/i18n/languages';
+import { longDate } from '@/lib/format';
 import type { Accent } from '@/theme/tokens';
 
 export const PAGE_STEP = 20;
@@ -174,6 +176,13 @@ export function effectiveInvoiceStatus(inv: StaffInvoice, todayIso = new Date().
   return inv.status || 'Posted';
 }
 
+/** The invoices still to be paid, the longest due first. Drafts and cancelled ones are not owed. */
+export function unpaidInvoicesOf(invoices: StaffInvoice[]): StaffInvoice[] {
+  return invoices
+    .filter((inv) => inv.outstandingAmount > 0 && !['Paid', 'Draft', 'Cancelled'].includes(inv.status))
+    .sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
+}
+
 export function invoiceStatusAccent(status: EffectiveInvoiceStatus): Accent {
   switch (status) {
     case 'Paid':
@@ -306,6 +315,21 @@ export function leaseEffectiveEnd(l: StaffLease): string | null {
     return l.terminationDate;
   }
   return l.endDate;
+}
+
+/** "from → to", with the arrow turned in a language read right to left, so it always points at the later one. */
+export const fromTo = (from: string, to: string, code: string) => `${from} ${languageByCode(code).dir === 'rtl' ? '←' : '→'} ${to}`;
+
+/** A lease's first and last day. */
+export function leaseDates(l: StaffLease, code: string): string {
+  const end = leaseEffectiveEnd(l);
+  return fromTo(l.startDate ? longDate(l.startDate, code) : '—', end ? longDate(end, code) : '—', code);
+}
+
+/** The days a rent invoice covers, or null on one raised by hand, which covers no period. */
+export function invoicePeriod(inv: StaffInvoice, code: string): string | null {
+  const days = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(inv.sourceRef ?? '');
+  return days ? fromTo(longDate(days[1], code), longDate(days[2], code), code) : null;
 }
 
 /** True when a lease was terminated before its original end date. */

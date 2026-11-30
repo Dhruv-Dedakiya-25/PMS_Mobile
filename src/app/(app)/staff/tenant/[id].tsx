@@ -1,8 +1,7 @@
-import { IconMail, IconPhone } from '@tabler/icons-react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Linking, Pressable, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, View } from 'react-native';
 
 import {
   getStaffBuildings,
@@ -35,24 +34,22 @@ import type { ServiceCategoryOptionDto } from '@/api/types';
 import { useAppSession } from '@/auth/use-app-session';
 import { AppText } from '@/components/app-text';
 import { Page } from '@/components/page';
-import { Avatar, Button, Card, Details, Onward, Pill, SectionHeader, SummaryStrip } from '@/components/ui';
+import { InvoiceCard, MoreList, OVERVIEW_STEP } from '@/components/staff-records';
+import { Avatar, Button, Card, Chips, Details, Onward, Pill, SectionHeader, Segmented, SummaryStrip } from '@/components/ui';
 import { useLanguage } from '@/i18n';
 import { languageByCode } from '@/i18n/languages';
 import { daysUntil, longDate, ltr, omr } from '@/lib/format';
 import { DEFAULT_SERVICE_CATEGORIES, formatTicketCategory } from '@/lib/service-categories';
 import {
   byLang,
-  effectiveInvoiceStatus,
   formatUnitTrail,
-  invoiceStatusAccent,
-  leaseEffectiveEnd,
+  leaseDates,
   leaseStatusAccent,
   PAGE_STEP,
   receiptStatusAccent,
   sortLeasesCurrentFirst,
   staffLeasePhase,
   translateDocumentType,
-  translateInvoiceStatus,
   translateLeaseStatus,
   translateOccupantType,
   translatePaymentMethod,
@@ -63,12 +60,21 @@ import {
   translateTicketStatus,
   translateVehicleType,
   translateVerificationStatus,
+  unpaidInvoicesOf,
   verificationStatusAccent,
   wasEndedEarly,
   type PlaceLookupContext,
 } from '@/lib/staff-helpers';
 import { space } from '@/theme/tokens';
 
+type HistoryKind = 'leases' | 'invoices' | 'receipts' | 'tickets';
+
+const isOpenTicket = (tk: StaffTicket) => tk.status !== 'Resolved' && tk.status !== 'Closed';
+
+/**
+ * A tenant: what matters now on Overview (current lease, unpaid invoices, open tickets), and
+ * everything there has been on History, one list at a time. Receipts are read only when opened.
+ */
 export default function StaffTenantDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t } = useTranslation();
@@ -79,7 +85,6 @@ export default function StaffTenantDetail() {
   const canSeeTickets = accessTo('/staff/ticket') !== null;
   const canSeeVehicles = !isPropertyConsultant;
   const canSeeLease = accessTo('/staff/lease') !== null;
-  const canSeeInvoice = accessTo('/staff/invoice') !== null;
 
   const [tenant, setTenant] = useState<StaffTenant | null>(null);
   const [leases, setLeases] = useState<StaffLease[]>([]);
@@ -88,15 +93,16 @@ export default function StaffTenantDetail() {
   const [properties, setProperties] = useState<StaffProperty[]>([]);
   const [propertyTypes, setPropertyTypes] = useState<StaffPropertyType[]>([]);
   const [invoices, setInvoices] = useState<StaffInvoice[]>([]);
-  const [receipts, setReceipts] = useState<StaffReceipt[]>([]);
+  const [receipts, setReceipts] = useState<StaffReceipt[] | null>(null);
+  const [receiptsFailed, setReceiptsFailed] = useState(false);
   const [tickets, setTickets] = useState<StaffTicket[]>([]);
   const [categories, setCategories] = useState<ServiceCategoryOptionDto[]>(DEFAULT_SERVICE_CATEGORIES);
   const [occupants, setOccupants] = useState<StaffOccupant[]>([]);
   const [vehicles, setVehicles] = useState<StaffTenantVehicle[]>([]);
   const [documents, setDocuments] = useState<StaffTenantDocument[]>([]);
 
-  const [invoiceLimit, setInvoiceLimit] = useState(PAGE_STEP);
-  const [receiptLimit, setReceiptLimit] = useState(PAGE_STEP);
+  const [tab, setTab] = useState<'overview' | 'history'>('overview');
+  const [historyKind, setHistoryKind] = useState<HistoryKind>('leases');
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -113,7 +119,6 @@ export default function StaffTenantDetail() {
       allProps,
       allPropTypes,
       allInvoices,
-      allReceipts,
       allTickets,
       cats,
       allOccupants,
@@ -127,7 +132,6 @@ export default function StaffTenantDetail() {
       quiet(getStaffProperties()),
       quiet(getStaffPropertyTypes()),
       canSeeFinance ? quiet(getStaffInvoices()) : Promise.resolve([] as StaffInvoice[]),
-      canSeeFinance ? quiet(getStaffReceipts()) : Promise.resolve([] as StaffReceipt[]),
       canSeeTickets ? quiet(getStaffTickets()) : Promise.resolve([] as StaffTicket[]),
       !canSeeTickets || isDemo
         ? Promise.resolve(DEFAULT_SERVICE_CATEGORIES)
@@ -144,7 +148,6 @@ export default function StaffTenantDetail() {
       allProps,
       allPropTypes,
       allInvoices,
-      allReceipts,
       allTickets,
       cats: cats.length > 0 ? cats : DEFAULT_SERVICE_CATEGORIES,
       allOccupants,
@@ -166,18 +169,12 @@ export default function StaffTenantDetail() {
           .filter((inv) => inv.tenantId === id)
           .sort((a, b) => (b.invoiceDate || '').localeCompare(a.invoiceDate || '')),
       );
-      setReceipts(
-        res.allReceipts
-          .filter((rcp) => rcp.tenantId === id)
-          .sort((a, b) => (b.receiptDate || '').localeCompare(a.receiptDate || '')),
-      );
       setTickets(
         res.allTickets
           .filter((tk) => tk.tenantId === id)
           .sort((a, b) => {
-            const aOpen = a.status !== 'Resolved' && a.status !== 'Closed' ? 1 : 0;
-            const bOpen = b.status !== 'Resolved' && b.status !== 'Closed' ? 1 : 0;
-            if (bOpen !== aOpen) return bOpen - aOpen;
+            const openFirst = Number(isOpenTicket(b)) - Number(isOpenTicket(a));
+            if (openFirst !== 0) return openFirst;
             return (b.createdAtUtc || '').localeCompare(a.createdAtUtc || '');
           }),
       );
@@ -190,9 +187,28 @@ export default function StaffTenantDetail() {
     [id],
   );
 
+  const loadReceipts = useCallback(async () => {
+    setReceiptsFailed(false);
+    try {
+      const all = await getStaffReceipts();
+      setReceipts(
+        all.filter((rcp) => rcp.tenantId === id).sort((a, b) => (b.receiptDate || '').localeCompare(a.receiptDate || '')),
+      );
+    } catch {
+      setReceiptsFailed(true);
+    }
+  }, [id]);
+
+  const openHistory = (kind: HistoryKind) => {
+    setTab('history');
+    setHistoryKind(kind);
+    if (kind === 'receipts' && receipts === null) void loadReceipts();
+  };
+
   const fetchData = useCallback(
     (isRefresh = false) => {
       if (!id) return;
+      if (isRefresh && receipts !== null) void loadReceipts();
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       loadAll()
@@ -207,7 +223,7 @@ export default function StaffTenantDetail() {
           setRefreshing(false);
         });
     },
-    [id, loadAll, applyData, t],
+    [id, loadAll, applyData, loadReceipts, receipts, t],
   );
 
   useEffect(() => {
@@ -268,10 +284,10 @@ export default function StaffTenantDetail() {
     [liveInvoices],
   );
 
-  const openTicketCount = useMemo(
-    () => tickets.filter((tk) => tk.status !== 'Resolved' && tk.status !== 'Closed').length,
-    [tickets],
-  );
+  const ongoingLeases = useMemo(() => sortedLeases.filter((l) => staffLeasePhase(l) !== 'past'), [sortedLeases]);
+  const unpaidInvoices = useMemo(() => unpaidInvoicesOf(invoices), [invoices]);
+  const openTickets = useMemo(() => tickets.filter(isOpenTicket), [tickets]);
+  const openTicketCount = openTickets.length;
 
   const uniqueOccupants = useMemo(() => {
     const seen = new Set<string>();
@@ -344,8 +360,142 @@ export default function StaffTenantDetail() {
     return found ? `${found.nativeName} (${found.name})` : tenant.preferredLanguage;
   }, [tenant]);
 
+  const leaseRow = (l: StaffLease) => {
+    const trail = formatUnitTrail(unitById.get(l.unitId), propertyById.get(l.propertyId), placeCtx);
+    const phase = staffLeasePhase(l);
+    return (
+      <Card
+        key={l.id}
+        onPress={canSeeLease ? () => router.push(`/staff/lease/${l.id}` as any) : undefined}
+        style={{ gap: space.xs }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.xs }}>
+          <AppText weight="bold">{l.leaseNumber}</AppText>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.xs }}>
+            {phase ? (
+              <Pill
+                accent={phase === 'current' ? 'success' : phase === 'upcoming' ? 'teal' : 'primary'}
+                label={t(`staff.leasePhase.${phase}`)}
+              />
+            ) : null}
+            {l.status !== 'Active' && l.status !== 'Draft' ? (
+              <Pill accent={leaseStatusAccent(l.status)} label={translateLeaseStatus(t, l.status)} />
+            ) : null}
+          </View>
+        </View>
+        {trail ? (
+          <AppText variant="caption" tone="secondary">
+            {trail}
+          </AppText>
+        ) : null}
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, marginTop: 2 }}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <AppText variant="small" weight="bold" tone="primary">
+              {omr(l.rentAmount, code)} / {translateRentFrequency(t, l.rentFrequency)}
+            </AppText>
+            <AppText variant="caption" tone="muted">
+              {leaseDates(l, code)}
+            </AppText>
+          </View>
+          {canSeeLease ? <Onward /> : null}
+        </View>
+        {wasEndedEarly(l) && l.endDate ? (
+          <AppText variant="caption" tone="warning">
+            {t('staff.endedEarly', { date: longDate(l.endDate, code) })}
+          </AppText>
+        ) : null}
+      </Card>
+    );
+  };
+
+  const invoiceRow = (inv: StaffInvoice) => <InvoiceCard key={inv.id} invoice={inv} />;
+
+  const receiptRow = (rcp: StaffReceipt) => (
+    <Card key={rcp.id} style={{ gap: space.xs }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
+        <AppText weight="bold">{rcp.receiptNumber}</AppText>
+        <Pill accent={receiptStatusAccent(rcp.status)} label={translateReceiptStatus(t, rcp.status)} />
+      </View>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.xs }}>
+        <AppText variant="small" weight="bold" tone="success">
+          {omr(rcp.amount, code)}
+        </AppText>
+        <AppText variant="caption" tone="muted">
+          {translatePaymentMethod(t, rcp.paymentMethod)} • {rcp.receiptDate ? longDate(rcp.receiptDate, code) : '—'}
+        </AppText>
+      </View>
+    </Card>
+  );
+
+  const ticketRow = (tk: StaffTicket) => (
+    <Card
+      key={tk.id}
+      onPress={() => router.push(`/staff/ticket/${tk.id}` as any)}
+      style={{ gap: space.xs }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
+        <AppText weight="bold">{tk.ticketNumber}</AppText>
+        <View style={{ flexDirection: 'row', gap: space.xs }}>
+          <Pill
+            accent={tk.priority === 'Emergency' ? 'danger' : tk.priority === 'High' ? 'warning' : 'primary'}
+            label={translatePriority(t, tk.priority)}
+          />
+          <Pill
+            accent={
+              tk.status === 'Resolved' || tk.status === 'Closed'
+                ? 'success'
+                : tk.status === 'InProgress'
+                  ? 'teal'
+                  : 'warning'
+            }
+            label={translateTicketStatus(t, tk.status)}
+          />
+        </View>
+      </View>
+      <AppText variant="small" tone="secondary" numberOfLines={2}>
+        {tk.description}
+      </AppText>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.xs }}>
+        <AppText variant="caption" tone="muted" style={{ flex: 1 }}>
+          {formatTicketCategory(tk.category, categories, t, code)}
+          {tk.createdAtUtc ? ` • ${longDate(tk.createdAtUtc, code)}` : ''}
+        </AppText>
+        <Onward />
+      </View>
+    </Card>
+  );
+
+  const historyChips: { value: HistoryKind; label: string }[] = [
+    { value: 'leases', label: t('staff.leasesTab') },
+    ...(canSeeFinance
+      ? [
+          { value: 'invoices' as const, label: t('staff.invoicesTab') },
+          { value: 'receipts' as const, label: t('staff.receiptsTab') },
+        ]
+      : []),
+    ...(canSeeTickets ? [{ value: 'tickets' as const, label: t('tabs.tickets') }] : []),
+  ];
+
+  const historyList =
+    historyKind === 'leases' ? (
+      <MoreList key="leases" items={sortedLeases} step={PAGE_STEP} empty={t('staff.noDataFound')} row={leaseRow} />
+    ) : historyKind === 'invoices' ? (
+      <MoreList key="invoices" items={invoices} step={PAGE_STEP} empty={t('staff.noDataFound')} row={invoiceRow} />
+    ) : historyKind === 'tickets' ? (
+      <MoreList key="tickets" items={tickets} step={PAGE_STEP} empty={t('staff.noTicketsFound')} row={ticketRow} />
+    ) : receiptsFailed ? (
+      <Card style={{ alignItems: 'center', paddingVertical: space.lg, gap: space.md }}>
+        <AppText tone="secondary">{t('common.errorLoad')}</AppText>
+        <Button label={t('common.retry')} tone="outline" compact onPress={() => void loadReceipts()} />
+      </Card>
+    ) : receipts === null ? (
+      <ActivityIndicator style={{ paddingVertical: space.lg }} />
+    ) : (
+      <MoreList key="receipts" items={receipts} step={PAGE_STEP} empty={t('staff.noDataFound')} row={receiptRow} />
+    );
+
   return (
     <Page
+      // a new tab starts at its top
+      key={tab}
       title={tenantName}
       breadcrumbs={breadcrumbs}
       right={
@@ -364,7 +514,7 @@ export default function StaffTenantDetail() {
       {tenant && (
         <View style={{ gap: space.md }}>
           {/* Top header card */}
-          <Card style={{ gap: space.md }}>
+          <Card>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
               <Avatar name={tenant.displayNameEn || tenantName} size={52} />
               <View style={{ flex: 1, gap: 4 }}>
@@ -380,383 +530,211 @@ export default function StaffTenantDetail() {
                 </View>
               </View>
             </View>
-
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-              {tenant.primaryMobile ? (
-                <View style={{ flex: 1, minWidth: 140 }}>
-                  <Button
-                    tone="outline"
-                    compact
-                    icon={IconPhone}
-                    label={ltr(tenant.primaryMobile)}
-                    onPress={() => void Linking.openURL(`tel:${tenant.primaryMobile.replace(/\s+/g, '')}`)}
-                  />
-                </View>
-              ) : null}
-              {tenant.primaryEmail ? (
-                <View style={{ flex: 1, minWidth: 140 }}>
-                  <Button
-                    tone="outline"
-                    compact
-                    icon={IconMail}
-                    label={tenant.primaryEmail}
-                    onPress={() => void Linking.openURL(`mailto:${tenant.primaryEmail}`)}
-                  />
-                </View>
-              ) : null}
-            </View>
           </Card>
 
           {/* Summary Strip */}
           <SummaryStrip items={summaryItems} />
 
-          {/* Profile details matching the website's Tenant Profile tab */}
-          <Details
-            title={t('staff.tenantProfile')}
-            rows={[
-              [t('staff.tenantCode'), tenant.tenantNumber || '—'],
-              [t('staff.tenantType'), translateTenantType(t, tenant.tenantType)],
-              [t('staff.category'), tenant.tenantCategory || '—'],
-              [t('staff.nationality'), tenant.nationalityCode || '—'],
-              [
-                t('staff.mobile'),
-                tenant.primaryMobile ? (
-                  <Pressable
-                    key="mobile"
-                    onPress={() => void Linking.openURL(`tel:${tenant.primaryMobile.replace(/\s+/g, '')}`)}>
-                    <AppText variant="small" weight="semibold" tone="primary">
-                      {ltr(tenant.primaryMobile)}
-                    </AppText>
-                  </Pressable>
-                ) : (
-                  '—'
-                ),
-              ],
-              [
-                t('staff.email'),
-                tenant.primaryEmail ? (
-                  <Pressable key="email" onPress={() => void Linking.openURL(`mailto:${tenant.primaryEmail}`)}>
-                    <AppText variant="small" weight="semibold" tone="primary">
-                      {tenant.primaryEmail}
-                    </AppText>
-                  </Pressable>
-                ) : (
-                  '—'
-                ),
-              ],
-              ...(tenant.tenantType && tenant.tenantType !== 'Individual'
-                ? ([
-                    [t('staff.authorisedSignatories'), signatoriesText],
-                    [t('staff.contactPersons'), contactsText],
-                  ] as [string, string][])
-                : []),
-              [t('staff.appAccess'), tenant.appUsername || '—'],
-              [t('staff.displayNameArabic'), tenant.displayNameAr || '—'],
-              [t('staff.onboarded'), tenant.createdAtUtc ? longDate(tenant.createdAtUtc, code) : '—'],
-              [t('staff.preferredLanguage'), preferredLangLabel],
-              [t('staff.createdAt'), tenant.createdAtUtc ? longDate(tenant.createdAtUtc, code) : '—'],
-              [t('staff.modifiedAt'), tenant.updatedAtUtc ? longDate(tenant.updatedAtUtc, code) : '—'],
-              [t('staff.occupants'), t('staff.nRegistered', { value: String(uniqueOccupants.length) })],
-              [t('staff.status'), tenant.isActive ? t('staff.active') : t('staff.inactive')],
+          <Segmented
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'overview', label: t('staff.overviewTab') },
+              { value: 'history', label: t('staff.historyTab') },
             ]}
           />
 
-          {/* Leases section */}
-          <View style={{ gap: space.sm }}>
-            <SectionHeader title={t('staff.leaseHistory')} count={sortedLeases.length} />
-            {sortedLeases.length === 0 ? (
-              <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
-              </Card>
-            ) : (
-              sortedLeases.map((l) => {
-                const unit = unitById.get(l.unitId);
-                const prop = propertyById.get(l.propertyId);
-                const trail = formatUnitTrail(unit, prop, placeCtx);
-                const phase = staffLeasePhase(l);
-                const endIso = leaseEffectiveEnd(l);
-                return (
-                  <Card
-                    key={l.id}
-                    onPress={canSeeLease ? () => router.push(`/staff/lease/${l.id}` as any) : undefined}
-                    style={{ gap: space.xs }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                      <AppText weight="bold">{l.leaseNumber}</AppText>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
-                        {phase ? (
-                          <Pill
-                            accent={phase === 'current' ? 'success' : phase === 'upcoming' ? 'teal' : 'primary'}
-                            label={t(`staff.leasePhase.${phase}`)}
-                          />
-                        ) : null}
-                        {l.status !== 'Active' && l.status !== 'Draft' ? (
-                          <Pill accent={leaseStatusAccent(l.status)} label={translateLeaseStatus(t, l.status)} />
-                        ) : null}
-                      </View>
-                    </View>
-                    {trail ? (
-                      <AppText variant="caption" tone="secondary">
-                        {trail}
-                      </AppText>
-                    ) : null}
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
-                      <AppText variant="small" weight="bold" tone="primary">
-                        {omr(l.rentAmount, code)} / {translateRentFrequency(t, l.rentFrequency)}
-                      </AppText>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
-                        <AppText variant="caption" tone="muted">
-                          {l.startDate ? longDate(l.startDate, code) : '—'} → {endIso ? longDate(endIso, code) : '—'}
-                        </AppText>
-                        {canSeeLease ? <Onward /> : null}
-                      </View>
-                    </View>
-                    {wasEndedEarly(l) && l.endDate ? (
-                      <AppText variant="caption" tone="warning">
-                        {t('staff.endedEarly', { date: longDate(l.endDate, code) })}
-                      </AppText>
-                    ) : null}
-                  </Card>
-                );
-              })
-            )}
-          </View>
-
-          {/* Invoices and payments section (only for roles that can see Finance) */}
-          {canSeeFinance && (
+          {tab === 'history' ? (
+            <View style={{ gap: space.sm }}>
+              {historyChips.length > 1 ? <Chips value={historyKind} onChange={openHistory} options={historyChips} /> : null}
+              {historyList}
+            </View>
+          ) : (
             <>
+              {/* Profile details matching the website's Tenant Profile tab */}
+              <Details
+                title={t('staff.tenantProfile')}
+                rows={[
+                  [t('staff.tenantCode'), tenant.tenantNumber || '—'],
+                  [t('staff.tenantType'), translateTenantType(t, tenant.tenantType)],
+                  [t('staff.category'), tenant.tenantCategory || '—'],
+                  [t('staff.nationality'), tenant.nationalityCode || '—'],
+                  [
+                    t('staff.mobile'),
+                    tenant.primaryMobile ? (
+                      <Pressable
+                        key="mobile"
+                        onPress={() => void Linking.openURL(`tel:${tenant.primaryMobile.replace(/\s+/g, '')}`)}>
+                        <AppText variant="small" weight="semibold" tone="primary">
+                          {ltr(tenant.primaryMobile)}
+                        </AppText>
+                      </Pressable>
+                    ) : (
+                      '—'
+                    ),
+                  ],
+                  [
+                    t('staff.email'),
+                    tenant.primaryEmail ? (
+                      <Pressable key="email" onPress={() => void Linking.openURL(`mailto:${tenant.primaryEmail}`)}>
+                        <AppText variant="small" weight="semibold" tone="primary" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                          {tenant.primaryEmail}
+                        </AppText>
+                      </Pressable>
+                    ) : (
+                      '—'
+                    ),
+                  ],
+                  ...(tenant.tenantType && tenant.tenantType !== 'Individual'
+                    ? ([
+                        [t('staff.authorisedSignatories'), signatoriesText],
+                        [t('staff.contactPersons'), contactsText],
+                      ] as [string, string][])
+                    : []),
+                  [t('staff.appAccess'), tenant.appUsername || '—'],
+                  [t('staff.displayNameArabic'), tenant.displayNameAr || '—'],
+                  [t('staff.onboarded'), tenant.createdAtUtc ? longDate(tenant.createdAtUtc, code) : '—'],
+                  [t('staff.preferredLanguage'), preferredLangLabel],
+                  [t('staff.createdAt'), tenant.createdAtUtc ? longDate(tenant.createdAtUtc, code) : '—'],
+                  [t('staff.modifiedAt'), tenant.updatedAtUtc ? longDate(tenant.updatedAtUtc, code) : '—'],
+                  [t('staff.occupants'), t('staff.nRegistered', { value: String(uniqueOccupants.length) })],
+                  [t('staff.status'), tenant.isActive ? t('staff.active') : t('staff.inactive')],
+                ]}
+              />
+
+              {/* Current lease, unpaid invoices and open tickets; everything else is on History */}
               <View style={{ gap: space.sm }}>
-                <SectionHeader title={t('staff.invoicesTab')} count={invoices.length} />
-                {invoices.length === 0 ? (
+                <SectionHeader
+                  title={t('staff.currentLease')}
+                  count={ongoingLeases.length}
+                  action={sortedLeases.length > ongoingLeases.length ? t('common.viewAll') : undefined}
+                  onAction={() => openHistory('leases')}
+                />
+                <MoreList items={ongoingLeases} step={OVERVIEW_STEP} empty={t('staff.tenantNoCurrentLease')} row={leaseRow} />
+              </View>
+
+              {canSeeFinance && (
+                <View style={{ gap: space.sm }}>
+                  <SectionHeader
+                    title={t('staff.unpaidInvoices')}
+                    count={unpaidInvoices.length}
+                    action={invoices.length > unpaidInvoices.length ? t('common.viewAll') : undefined}
+                    onAction={() => openHistory('invoices')}
+                  />
+                  <MoreList items={unpaidInvoices} step={OVERVIEW_STEP} empty={t('staff.noDataFound')} row={invoiceRow} />
+                </View>
+              )}
+
+              {canSeeTickets && (
+                <View style={{ gap: space.sm }}>
+                  <SectionHeader
+                    title={t('staff.openTickets')}
+                    count={openTickets.length}
+                    action={tickets.length > openTickets.length ? t('common.viewAll') : undefined}
+                    onAction={() => openHistory('tickets')}
+                  />
+                  <MoreList items={openTickets} step={OVERVIEW_STEP} empty={t('staff.noTicketsFound')} row={ticketRow} />
+                </View>
+              )}
+
+              {/* Occupants section */}
+              <View style={{ gap: space.sm }}>
+                <SectionHeader title={t('staff.occupants')} count={uniqueOccupants.length} />
+                {uniqueOccupants.length === 0 ? (
                   <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
                     <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
                   </Card>
                 ) : (
-                  <>
-                    {invoices.slice(0, invoiceLimit).map((inv) => {
-                      const eff = effectiveInvoiceStatus(inv);
-                      return (
-                        <Card
-                          key={inv.id}
-                          onPress={canSeeInvoice ? () => router.push(`/staff/invoice/${inv.id}` as any) : undefined}
-                          style={{ gap: space.xs }}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                            <AppText weight="bold">{inv.invoiceNumber}</AppText>
-                            <Pill accent={invoiceStatusAccent(eff)} label={translateInvoiceStatus(t, eff)} />
-                          </View>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <AppText variant="small" weight="bold" tone="primary">
-                              {omr(inv.totalAmount, code)}
-                            </AppText>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
-                              <AppText variant="caption" tone="muted">
-                                {t('staff.dueDate')}: {inv.dueDate ? longDate(inv.dueDate, code) : '—'}
-                              </AppText>
-                              {canSeeInvoice ? <Onward /> : null}
-                            </View>
-                          </View>
-                          {inv.outstandingAmount > 0 ? (
-                            <AppText variant="caption" tone="danger">
-                              {t('staff.outstanding')}: {omr(inv.outstandingAmount, code)}
-                            </AppText>
-                          ) : null}
-                        </Card>
-                      );
-                    })}
-                    {invoices.length > invoiceLimit ? (
-                      <Button
-                        tone="outline"
-                        compact
-                        label={t('staff.showMore', { count: invoices.length - invoiceLimit })}
-                        onPress={() => setInvoiceLimit((n) => n + PAGE_STEP)}
-                      />
-                    ) : null}
-                  </>
+                  uniqueOccupants.map((occ) => (
+                    <Card key={occ.id} style={{ gap: 4 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
+                        <AppText weight="bold">{byLang(code, occ.fullNameEn, occ.fullNameAr)}</AppText>
+                        <Pill accent="primary" label={translateOccupantType(t, occ.occupantType)} />
+                      </View>
+                      <AppText variant="caption" tone="secondary">
+                        {[
+                          occ.relationship ? `${t('staff.relationship')}: ${occ.relationship}` : undefined,
+                          occ.mobile ? `${t('staff.mobile')}: ${ltr(occ.mobile)}` : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join(' • ') || '—'}
+                      </AppText>
+                    </Card>
+                  ))
                 )}
               </View>
 
+              {/* Vehicles section */}
+              {canSeeVehicles && (
+                <View style={{ gap: space.sm }}>
+                  <SectionHeader title={t('staff.vehicles')} count={vehicles.length} />
+                  {vehicles.length === 0 ? (
+                    <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
+                      <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
+                    </Card>
+                  ) : (
+                    vehicles.map((veh) => (
+                      <Card key={veh.id} style={{ gap: 4 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
+                          <AppText weight="bold">{ltr(veh.plateNumber)}</AppText>
+                          <Pill accent="teal" label={translateVehicleType(t, veh.vehicleType)} />
+                        </View>
+                        <AppText variant="caption" tone="secondary">
+                          {[
+                            [veh.make, veh.model, veh.colour].filter(Boolean).join(' '),
+                            veh.permitNo ? `${t('staff.permit')}: ${veh.permitNo}` : undefined,
+                          ]
+                            .filter(Boolean)
+                            .join(' • ') || '—'}
+                        </AppText>
+                      </Card>
+                    ))
+                  )}
+                </View>
+              )}
+
+              {/* Documents section */}
               <View style={{ gap: space.sm }}>
-                <SectionHeader title={t('staff.receiptsTab')} count={receipts.length} />
-                {receipts.length === 0 ? (
+                <SectionHeader title={t('staff.documents')} count={documents.length} />
+                {documents.length === 0 ? (
                   <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
                     <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
                   </Card>
                 ) : (
-                  <>
-                    {receipts.slice(0, receiptLimit).map((rcp) => (
-                      <Card key={rcp.id} style={{ gap: space.xs }}>
+                  documents.map((doc) => {
+                    const daysToExpiry = doc.expiryDate ? daysUntil(doc.expiryDate) : null;
+                    const isDocExpired = daysToExpiry !== null && daysToExpiry < 0;
+                    const isDocExpiringSoon = daysToExpiry !== null && daysToExpiry >= 0 && daysToExpiry <= 30;
+                    return (
+                      <Card key={doc.id} style={{ gap: 4 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                          <AppText weight="bold">{rcp.receiptNumber}</AppText>
-                          <Pill accent={receiptStatusAccent(rcp.status)} label={translateReceiptStatus(t, rcp.status)} />
-                        </View>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <AppText variant="small" weight="bold" tone="success">
-                            {omr(rcp.amount, code)}
+                          <AppText weight="bold" style={{ flex: 1 }}>
+                            {translateDocumentType(t, doc.documentType)}
                           </AppText>
-                          <AppText variant="caption" tone="muted">
-                            {translatePaymentMethod(t, rcp.paymentMethod)} • {rcp.receiptDate ? longDate(rcp.receiptDate, code) : '—'}
-                          </AppText>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
+                            {isDocExpired ? <Pill accent="danger" label={t('staff.expired')} /> : null}
+                            {isDocExpiringSoon ? <Pill accent="warning" label={t('staff.expiring')} /> : null}
+                            <Pill
+                              accent={verificationStatusAccent(doc.verificationStatus)}
+                              label={translateVerificationStatus(t, doc.verificationStatus)}
+                            />
+                          </View>
                         </View>
+                        <AppText variant="caption" tone="secondary">
+                          {[
+                            doc.documentNumber || doc.fileName,
+                            doc.expiryDate ? `${t('staff.expiry')}: ${longDate(doc.expiryDate, code)}` : undefined,
+                          ]
+                            .filter(Boolean)
+                            .join(' • ')}
+                        </AppText>
                       </Card>
-                    ))}
-                    {receipts.length > receiptLimit ? (
-                      <Button
-                        tone="outline"
-                        compact
-                        label={t('staff.showMore', { count: receipts.length - receiptLimit })}
-                        onPress={() => setReceiptLimit((n) => n + PAGE_STEP)}
-                      />
-                    ) : null}
-                  </>
+                    );
+                  })
                 )}
               </View>
             </>
           )}
-
-          {/* Tickets section (shown only to roles that can open tickets) */}
-          {canSeeTickets && (
-            <View style={{ gap: space.sm }}>
-              <SectionHeader title={t('staff.tickets')} count={tickets.length} />
-              {tickets.length === 0 ? (
-                <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                  <AppText tone="secondary">{t('staff.noTicketsFound')}</AppText>
-                </Card>
-              ) : (
-                tickets.map((tk) => (
-                  <Card
-                    key={tk.id}
-                    onPress={() => router.push(`/staff/ticket/${tk.id}` as any)}
-                    style={{ gap: space.xs }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                      <AppText weight="bold">{tk.ticketNumber}</AppText>
-                      <View style={{ flexDirection: 'row', gap: space.xs }}>
-                        <Pill
-                          accent={tk.priority === 'Emergency' ? 'danger' : tk.priority === 'High' ? 'warning' : 'primary'}
-                          label={translatePriority(t, tk.priority)}
-                        />
-                        <Pill
-                          accent={
-                            tk.status === 'Resolved' || tk.status === 'Closed'
-                              ? 'success'
-                              : tk.status === 'InProgress'
-                                ? 'teal'
-                                : 'warning'
-                          }
-                          label={translateTicketStatus(t, tk.status)}
-                        />
-                      </View>
-                    </View>
-                    <AppText variant="small" tone="secondary" numberOfLines={2}>
-                      {tk.description}
-                    </AppText>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <AppText variant="caption" tone="muted">
-                        {formatTicketCategory(tk.category, categories, t, code)}
-                        {tk.createdAtUtc ? ` • ${longDate(tk.createdAtUtc, code)}` : ''}
-                      </AppText>
-                      <Onward />
-                    </View>
-                  </Card>
-                ))
-              )}
-            </View>
-          )}
-
-          {/* Occupants section */}
-          <View style={{ gap: space.sm }}>
-            <SectionHeader title={t('staff.occupants')} count={uniqueOccupants.length} />
-            {uniqueOccupants.length === 0 ? (
-              <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
-              </Card>
-            ) : (
-              uniqueOccupants.map((occ) => (
-                <Card key={occ.id} style={{ gap: 4 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                    <AppText weight="bold">{byLang(code, occ.fullNameEn, occ.fullNameAr)}</AppText>
-                    <Pill accent="primary" label={translateOccupantType(t, occ.occupantType)} />
-                  </View>
-                  <AppText variant="caption" tone="secondary">
-                    {[
-                      occ.relationship ? `${t('staff.relationship')}: ${occ.relationship}` : undefined,
-                      occ.mobile ? `${t('staff.mobile')}: ${ltr(occ.mobile)}` : undefined,
-                    ]
-                      .filter(Boolean)
-                      .join(' • ') || '—'}
-                  </AppText>
-                </Card>
-              ))
-            )}
-          </View>
-
-          {/* Vehicles section */}
-          {canSeeVehicles && (
-            <View style={{ gap: space.sm }}>
-              <SectionHeader title={t('staff.vehicles')} count={vehicles.length} />
-              {vehicles.length === 0 ? (
-                <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                  <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
-                </Card>
-              ) : (
-                vehicles.map((veh) => (
-                  <Card key={veh.id} style={{ gap: 4 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                      <AppText weight="bold">{ltr(veh.plateNumber)}</AppText>
-                      <Pill accent="teal" label={translateVehicleType(t, veh.vehicleType)} />
-                    </View>
-                    <AppText variant="caption" tone="secondary">
-                      {[
-                        [veh.make, veh.model, veh.colour].filter(Boolean).join(' '),
-                        veh.permitNo ? `${t('staff.permit')}: ${veh.permitNo}` : undefined,
-                      ]
-                        .filter(Boolean)
-                        .join(' • ') || '—'}
-                    </AppText>
-                  </Card>
-                ))
-              )}
-            </View>
-          )}
-
-          {/* Documents section */}
-          <View style={{ gap: space.sm }}>
-            <SectionHeader title={t('staff.documents')} count={documents.length} />
-            {documents.length === 0 ? (
-              <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
-              </Card>
-            ) : (
-              documents.map((doc) => {
-                const daysToExpiry = doc.expiryDate ? daysUntil(doc.expiryDate) : null;
-                const isDocExpired = daysToExpiry !== null && daysToExpiry < 0;
-                const isDocExpiringSoon = daysToExpiry !== null && daysToExpiry >= 0 && daysToExpiry <= 30;
-                return (
-                  <Card key={doc.id} style={{ gap: 4 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                      <AppText weight="bold" style={{ flex: 1 }}>
-                        {translateDocumentType(t, doc.documentType)}
-                      </AppText>
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
-                        {isDocExpired ? <Pill accent="danger" label={t('staff.expired')} /> : null}
-                        {isDocExpiringSoon ? <Pill accent="warning" label={t('staff.expiring')} /> : null}
-                        <Pill
-                          accent={verificationStatusAccent(doc.verificationStatus)}
-                          label={translateVerificationStatus(t, doc.verificationStatus)}
-                        />
-                      </View>
-                    </View>
-                    <AppText variant="caption" tone="secondary">
-                      {[
-                        doc.documentNumber || doc.fileName,
-                        doc.expiryDate ? `${t('staff.expiry')}: ${longDate(doc.expiryDate, code)}` : undefined,
-                      ]
-                        .filter(Boolean)
-                        .join(' • ')}
-                    </AppText>
-                  </Card>
-                );
-              })
-            )}
-          </View>
         </View>
       )}
     </Page>

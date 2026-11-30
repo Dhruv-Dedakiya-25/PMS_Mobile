@@ -26,14 +26,16 @@ import {
 import { useAppSession } from '@/auth/use-app-session';
 import { AppText } from '@/components/app-text';
 import { Page } from '@/components/page';
-import { Card, Details, Onward, Pill, SectionHeader } from '@/components/ui';
+import { MoreList, OVERVIEW_STEP } from '@/components/staff-records';
+import { Card, Details, Onward, Pill, Segmented } from '@/components/ui';
 import { useLanguage } from '@/i18n';
 import { longDate, omr } from '@/lib/format';
 import {
   byLang,
   isCurrentLease,
-  leaseEffectiveEnd,
+  leaseDates,
   leaseStatusAccent,
+  PAGE_STEP,
   sortLeasesCurrentFirst,
   staffLeasePhase,
   translateFurnishing,
@@ -45,6 +47,7 @@ import {
 } from '@/lib/staff-helpers';
 import { space, usePalette } from '@/theme/tokens';
 
+/** A unit: its details and the leases that hold it now or will on Overview; every lease it has had on History. */
 export default function UnitDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t } = useTranslation();
@@ -68,6 +71,7 @@ export default function UnitDetail() {
   const [currentLease, setCurrentLease] = useState<StaffLease | null>(null);
   const [tenant, setTenant] = useState<StaffTenant | null>(null);
   const [invoices, setInvoices] = useState<StaffInvoice[]>([]);
+  const [tab, setTab] = useState<'overview' | 'history'>('overview');
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -244,8 +248,83 @@ export default function UnitDetail() {
     return trail;
   }, [property, building, topFloor, propName, bldName, unit, unitTitle, code, t]);
 
+  const otherOngoing = unitLeases.filter((l) => l.id !== currentLease?.id && staffLeasePhase(l) !== 'past');
+
+  const leaseRow = (l: StaffLease) => {
+    const lTenant = tenantById.get(l.tenantId);
+    const phase = staffLeasePhase(l);
+    const canTapTenant = canSeeTenant && Boolean(l.tenantId);
+    return (
+      <Card key={l.id} style={{ gap: space.xs }}>
+        {/* Lease row (tapping opens the Lease screen) */}
+        <Pressable
+          onPress={() => router.push(`/staff/lease/${l.id}` as any)}
+          accessibilityRole="button"
+          style={({ pressed }) => ({
+            gap: 4,
+            opacity: pressed ? 0.75 : 1,
+          })}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.xs }}>
+            <AppText weight="bold" tone="primary">
+              {l.leaseNumber}
+            </AppText>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.xs }}>
+              {phase ? (
+                <Pill
+                  accent={phase === 'current' ? 'success' : phase === 'upcoming' ? 'teal' : 'primary'}
+                  label={t(`staff.leasePhase.${phase}`)}
+                />
+              ) : null}
+              {l.status !== 'Active' && l.status !== 'Draft' ? (
+                <Pill accent={leaseStatusAccent(l.status)} label={translateLeaseStatus(t, l.status)} />
+              ) : null}
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <AppText variant="small" weight="bold">
+                {omr(l.rentAmount, code)} / {translateRentFrequency(t, l.rentFrequency)}
+              </AppText>
+              <AppText variant="caption" tone="muted">
+                {leaseDates(l, code)}
+              </AppText>
+            </View>
+            <Onward />
+          </View>
+          {wasEndedEarly(l) && l.endDate ? (
+            <AppText variant="caption" tone="warning">
+              {t('staff.endedEarly', { date: longDate(l.endDate, code) })}
+            </AppText>
+          ) : null}
+        </Pressable>
+
+        {/* Tenant row (tapping opens the Tenant screen when permitted) */}
+        <Pressable
+          disabled={!canTapTenant}
+          onPress={canTapTenant ? () => router.push(`/staff/tenant/${l.tenantId}` as any) : undefined}
+          accessibilityRole={canTapTenant ? 'button' : undefined}
+          style={({ pressed }) => ({
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingTop: space.xs,
+            borderTopWidth: 1,
+            borderTopColor: palette.border,
+            opacity: pressed && canTapTenant ? 0.75 : 1,
+          })}>
+          <AppText variant="small" weight="semibold" tone={canTapTenant ? 'primary' : 'default'}>
+            {lTenant ? byLang(code, lTenant.displayNameEn, lTenant.displayNameAr) : '—'}
+          </AppText>
+          {canTapTenant ? <Onward size={15} /> : null}
+        </Pressable>
+      </Card>
+    );
+  };
+
   return (
     <Page
+      // a new tab starts at its top
+      key={tab}
       title={unit?.unitCode || unitTitle}
       breadcrumbs={breadcrumbs}
       right={
@@ -260,185 +339,124 @@ export default function UnitDetail() {
       onRetry={() => fetchData(false)}>
       {unit && (
         <View style={{ gap: space.md }}>
-          <Details
-            title={t('staff.unitDetails')}
-            rows={[
-              [t('staff.code'), unit.unitCode],
-              [t('staff.name'), unitTitle],
-              [t('staff.type'), typeLabel],
-              [
-                t('staff.status'),
-                <View key="status" style={{ alignSelf: 'flex-end' }}>
-                  <Pill accent={unitStatusAccent(unit.status)} label={translateUnitStatus(t, unit.status)} />
-                </View>,
-              ],
-              [t('staff.beds'), String(unit.bedrooms ?? 0)],
-              [t('staff.baths'), String(unit.bathrooms ?? 0)],
-              [t('staff.area'), `${unit.areaSqm ?? 0} ${t('staff.sqm')}`],
-              [t('staff.furnishingLabel'), translateFurnishing(t, unit.furnishingStatus)],
-              [t('staff.property'), propName],
-              [t('staff.building'), bldName],
-              [t('staff.floor'), floorLabel],
-            ]}
-          />
+          {canSeeLease ? (
+            <Segmented
+              value={tab}
+              onChange={setTab}
+              options={[
+                { value: 'overview', label: t('staff.overviewTab') },
+                { value: 'history', label: t('staff.historyTab') },
+              ]}
+            />
+          ) : null}
 
-          {canSeeLease && (
+          {tab === 'history' ? (
+            <View style={{ gap: space.sm }}>
+              <MoreList items={unitLeases} step={PAGE_STEP} empty={t('staff.noDataFound')} row={leaseRow} />
+            </View>
+          ) : (
             <>
-              {currentLease ? (
-                <Card style={{ gap: space.md }}>
-                  {/* Current Tenant row (tap opens Tenant screen when permitted) */}
-                  <Pressable
-                    disabled={!tenant || !canSeeTenant}
-                    onPress={tenant && canSeeTenant ? () => router.push(`/staff/tenant/${tenant.id}` as any) : undefined}
-                    accessibilityRole={tenant && canSeeTenant ? 'button' : undefined}
-                    style={({ pressed }) => ({
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: space.sm,
-                      paddingBottom: space.sm,
-                      borderBottomWidth: 1,
-                      borderBottomColor: palette.border,
-                      opacity: pressed && tenant && canSeeTenant ? 0.75 : 1,
-                    })}>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <AppText variant="caption" tone="secondary">
-                        {t('staff.currentTenant')}
-                      </AppText>
-                      <AppText variant="bodyLarge" weight="bold" tone={tenant && canSeeTenant ? 'primary' : 'default'}>
-                        {tenant ? byLang(code, tenant.displayNameEn, tenant.displayNameAr) : '—'}
-                      </AppText>
-                      {tenant ? (
-                        <AppText variant="caption" tone="muted">
-                          {[tenant.tenantNumber, `${t('staff.mobile')}: ${tenant.primaryMobile}`].filter(Boolean).join(' • ')}
-                        </AppText>
-                      ) : null}
-                    </View>
-                    {tenant && canSeeTenant ? <Onward /> : null}
-                  </Pressable>
+              <Details
+                title={t('staff.unitDetails')}
+                rows={[
+                  [t('staff.code'), unit.unitCode],
+                  [t('staff.name'), unitTitle],
+                  [t('staff.type'), typeLabel],
+                  [
+                    t('staff.status'),
+                    <View key="status" style={{ alignSelf: 'flex-end' }}>
+                      <Pill accent={unitStatusAccent(unit.status)} label={translateUnitStatus(t, unit.status)} />
+                    </View>,
+                  ],
+                  [t('staff.beds'), String(unit.bedrooms ?? 0)],
+                  [t('staff.baths'), String(unit.bathrooms ?? 0)],
+                  [t('staff.area'), `${unit.areaSqm ?? 0} ${t('staff.sqm')}`],
+                  [t('staff.furnishingLabel'), translateFurnishing(t, unit.furnishingStatus)],
+                  [t('staff.property'), propName],
+                  [t('staff.building'), bldName],
+                  [t('staff.floor'), floorLabel],
+                ]}
+              />
 
-                  {/* Current Lease row (tap opens Lease screen) */}
-                  <Pressable
-                    onPress={() => router.push(`/staff/lease/${currentLease.id}` as any)}
-                    accessibilityRole="button"
-                    style={({ pressed }) => ({
-                      gap: space.xs,
-                      opacity: pressed ? 0.75 : 1,
-                    })}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                      <AppText variant="bodyLarge" weight="bold" tone="primary">
-                        {t('staff.currentLease')} · {currentLease.leaseNumber}
-                      </AppText>
-                      <Pill accent={leaseStatusAccent(currentLease.status)} label={translateLeaseStatus(t, currentLease.status)} />
-                    </View>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: space.xs }}>
-                      <AppText variant="body" weight="bold">
-                        {omr(currentLease.rentAmount, code)} / {translateRentFrequency(t, currentLease.rentFrequency)}
-                      </AppText>
-                      <AppText variant="caption" tone="muted">
-                        {currentLease.startDate ? longDate(currentLease.startDate, code) : '—'} →{' '}
-                        {leaseEffectiveEnd(currentLease) ? longDate(leaseEffectiveEnd(currentLease)!, code) : '—'}
-                      </AppText>
-                    </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 2 }}>
-                      {canSeeFinance ? (
-                        <AppText variant="small" tone={leaseOutstanding > 0 ? 'danger' : 'secondary'} weight="semibold">
-                          {t('staff.leaseOutstanding')}: {omr(leaseOutstanding, code)}
-                        </AppText>
-                      ) : (
-                        <View />
-                      )}
-                      <Onward />
-                    </View>
-                  </Pressable>
-                </Card>
-              ) : (
-                <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                  <AppText tone="secondary">{t('staff.noCurrentLease')}</AppText>
-                </Card>
-              )}
-
-              {/* Lease History for this unit */}
-              <View style={{ gap: space.sm }}>
-                <SectionHeader title={t('staff.leaseHistory')} count={unitLeases.length} />
-                {unitLeases.length === 0 ? (
-                  <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                    <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
-                  </Card>
-                ) : (
-                  unitLeases.map((l) => {
-                    const lTenant = tenantById.get(l.tenantId);
-                    const phase = staffLeasePhase(l);
-                    const endIso = leaseEffectiveEnd(l);
-                    const canTapTenant = canSeeTenant && Boolean(l.tenantId);
-                    return (
-                      <Card key={l.id} style={{ gap: space.xs }}>
-                        {/* Lease row (tapping opens the Lease screen) */}
-                        <Pressable
-                          onPress={() => router.push(`/staff/lease/${l.id}` as any)}
-                          accessibilityRole="button"
-                          style={({ pressed }) => ({
-                            gap: 4,
-                            opacity: pressed ? 0.75 : 1,
-                          })}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                            <AppText weight="bold" tone="primary">
-                              {l.leaseNumber}
-                            </AppText>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
-                              {phase ? (
-                                <Pill
-                                  accent={phase === 'current' ? 'success' : phase === 'upcoming' ? 'teal' : 'primary'}
-                                  label={t(`staff.leasePhase.${phase}`)}
-                                />
-                              ) : null}
-                              {l.status !== 'Active' && l.status !== 'Draft' ? (
-                                <Pill accent={leaseStatusAccent(l.status)} label={translateLeaseStatus(t, l.status)} />
-                              ) : null}
-                            </View>
-                          </View>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: space.xs }}>
-                            <AppText variant="small" weight="bold">
-                              {omr(l.rentAmount, code)} / {translateRentFrequency(t, l.rentFrequency)}
-                            </AppText>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
-                              <AppText variant="caption" tone="muted">
-                                {l.startDate ? longDate(l.startDate, code) : '—'} → {endIso ? longDate(endIso, code) : '—'}
-                              </AppText>
-                              <Onward />
-                            </View>
-                          </View>
-                          {wasEndedEarly(l) && l.endDate ? (
-                            <AppText variant="caption" tone="warning">
-                              {t('staff.endedEarly', { date: longDate(l.endDate, code) })}
+              {canSeeLease && (
+                <>
+                  {currentLease ? (
+                    <Card style={{ gap: space.md }}>
+                      {/* Current Tenant row (tap opens Tenant screen when permitted) */}
+                      <Pressable
+                        disabled={!tenant || !canSeeTenant}
+                        onPress={tenant && canSeeTenant ? () => router.push(`/staff/tenant/${tenant.id}` as any) : undefined}
+                        accessibilityRole={tenant && canSeeTenant ? 'button' : undefined}
+                        style={({ pressed }) => ({
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: space.sm,
+                          paddingBottom: space.sm,
+                          borderBottomWidth: 1,
+                          borderBottomColor: palette.border,
+                          opacity: pressed && tenant && canSeeTenant ? 0.75 : 1,
+                        })}>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <AppText variant="caption" tone="secondary">
+                            {t('staff.currentTenant')}
+                          </AppText>
+                          <AppText variant="bodyLarge" weight="bold" tone={tenant && canSeeTenant ? 'primary' : 'default'}>
+                            {tenant ? byLang(code, tenant.displayNameEn, tenant.displayNameAr) : '—'}
+                          </AppText>
+                          {tenant ? (
+                            <AppText variant="caption" tone="muted">
+                              {[tenant.tenantNumber, `${t('staff.mobile')}: ${tenant.primaryMobile}`].filter(Boolean).join(' • ')}
                             </AppText>
                           ) : null}
-                        </Pressable>
+                        </View>
+                        {tenant && canSeeTenant ? <Onward /> : null}
+                      </Pressable>
 
-                        {/* Tenant row (tapping opens the Tenant screen when permitted) */}
-                        <Pressable
-                          disabled={!canTapTenant}
-                          onPress={canTapTenant ? () => router.push(`/staff/tenant/${l.tenantId}` as any) : undefined}
-                          accessibilityRole={canTapTenant ? 'button' : undefined}
-                          style={({ pressed }) => ({
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            paddingTop: space.xs,
-                            borderTopWidth: 1,
-                            borderTopColor: palette.border,
-                            opacity: pressed && canTapTenant ? 0.75 : 1,
-                          })}>
-                          <AppText variant="small" weight="semibold" tone={canTapTenant ? 'primary' : 'default'}>
-                            {lTenant ? byLang(code, lTenant.displayNameEn, lTenant.displayNameAr) : '—'}
+                      {/* Current Lease row (tap opens Lease screen) */}
+                      <Pressable
+                        onPress={() => router.push(`/staff/lease/${currentLease.id}` as any)}
+                        accessibilityRole="button"
+                        style={({ pressed }) => ({
+                          gap: space.xs,
+                          opacity: pressed ? 0.75 : 1,
+                        })}>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.xs }}>
+                          <AppText variant="bodyLarge" weight="bold" tone="primary">
+                            {t('staff.currentLease')} · {currentLease.leaseNumber}
                           </AppText>
-                          {canTapTenant ? <Onward size={15} /> : null}
-                        </Pressable>
-                      </Card>
-                    );
-                  })
-                )}
-              </View>
+                          <Pill accent={leaseStatusAccent(currentLease.status)} label={translateLeaseStatus(t, currentLease.status)} />
+                        </View>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: space.xs }}>
+                          <AppText variant="body" weight="bold">
+                            {omr(currentLease.rentAmount, code)} / {translateRentFrequency(t, currentLease.rentFrequency)}
+                          </AppText>
+                          <AppText variant="caption" tone="muted">
+                            {leaseDates(currentLease, code)}
+                          </AppText>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 2 }}>
+                          {canSeeFinance ? (
+                            <AppText variant="small" tone={leaseOutstanding > 0 ? 'danger' : 'secondary'} weight="semibold">
+                              {t('staff.leaseOutstanding')}: {omr(leaseOutstanding, code)}
+                            </AppText>
+                          ) : (
+                            <View />
+                          )}
+                          <Onward />
+                        </View>
+                      </Pressable>
+                    </Card>
+                  ) : (
+                    <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
+                      <AppText tone="secondary">{t('staff.noCurrentLease')}</AppText>
+                    </Card>
+                  )}
+
+                  {/* Other leases that hold this unit or will, such as one that starts later */}
+                  {otherOngoing.length > 0 ? <MoreList items={otherOngoing} step={OVERVIEW_STEP} empty="" row={leaseRow} /> : null}
+                </>
+              )}
             </>
           )}
         </View>

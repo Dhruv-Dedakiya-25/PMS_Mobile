@@ -1,12 +1,15 @@
 import { describe, expect, it } from '@jest/globals';
 
-import type { StaffLease } from '@/api/staff';
+import type { StaffInvoice, StaffLease } from '@/api/staff';
 
 import {
   computeRenewalNumber,
+  fromTo,
+  invoicePeriod,
   leaseEffectiveEnd,
   sortLeasesCurrentFirst,
   staffLeasePhase,
+  unpaidInvoicesOf,
   wasEndedEarly,
 } from './staff-helpers';
 
@@ -89,5 +92,39 @@ describe('staff-helpers lease helpers', () => {
     const cycA = makeLease({ id: 'cycA', previousLeaseId: 'cycB' });
     const cycB = makeLease({ id: 'cycB', previousLeaseId: 'cycA' });
     expect(computeRenewalNumber(cycA, [cycA, cycB])).toBe(1);
+  });
+});
+
+describe('unpaidInvoicesOf', () => {
+  const inv = (invoiceNumber: string, status: string, outstandingAmount: number, dueDate: string) =>
+    ({ id: invoiceNumber, invoiceNumber, status, outstandingAmount, dueDate }) as StaffInvoice;
+
+  it('keeps what is still owed, the longest due first', () => {
+    const rows = [
+      inv('later', 'Posted', 900, '2027-03-08'),
+      inv('paid', 'Paid', 0, '2026-01-08'),
+      inv('draft', 'Draft', 900, '2026-01-08'),
+      inv('cancelled', 'Cancelled', 900, '2026-01-08'),
+      inv('overdue', 'Overdue', 900, '2025-03-08'),
+      inv('part', 'PartPaid', 100, '2026-03-08'),
+    ];
+    expect(unpaidInvoicesOf(rows).map((r) => r.invoiceNumber)).toEqual(['overdue', 'part', 'later']);
+  });
+});
+
+describe('fromTo', () => {
+  it('points at the later date in both reading directions', () => {
+    expect(fromTo('a', 'b', 'en')).toBe('a → b');
+    for (const code of ['ar', 'fa', 'he', 'ur']) expect(fromTo('a', 'b', code)).toBe('a ← b');
+  });
+});
+
+describe('invoicePeriod', () => {
+  const inv = (sourceRef?: string | null) => ({ sourceRef }) as StaffInvoice;
+
+  it('reads the days a rent invoice covers and nothing from any other reference', () => {
+    expect(invoicePeriod(inv('2026-09-01..2026-09-30'), 'en')).toMatch(/^01 Sept? 2026 → 30 Sept? 2026$/);
+    expect(invoicePeriod(inv('VIO-2026-0001'), 'en')).toBeNull();
+    expect(invoicePeriod(inv(null), 'en')).toBeNull();
   });
 });

@@ -52,7 +52,8 @@ export function Page({ title, breadcrumbs, right, children, footer, back = true,
         <AppText variant="bodyLarge" weight="semibold" style={{ flex: 1 }} numberOfLines={1} accessibilityRole="header">
           {title}
         </AppText>
-        {right}
+        {/* in a box of its own, so a pill lines up with the title instead of the top */}
+        {right ? <View>{right}</View> : null}
       </View>
       {breadcrumbs && breadcrumbs.length > 0 ? (
         <View style={{ ...contentColumn, paddingHorizontal: space.xl, paddingBottom: space.xs }}>

@@ -108,6 +108,22 @@ export default function Dashboard() {
         <Button label={t('pay.payNow')} tone="light" compact onPress={() => router.push('/payments/pay')} />
       </View>
 
+      <View style={{ gap: space.md }}>
+        <AppText variant="bodyLarge" weight="semibold">
+          {t('home.quickAccess')}
+        </AppText>
+        <View style={{ flexDirection: 'row', gap: space.sm }}>
+          {quick.map((q) => (
+            <Card key={q.label} onPress={() => router.push(q.href)} style={{ flex: 1, alignItems: 'center', paddingHorizontal: space.xs, gap: space.sm }}>
+              <IconTile icon={q.icon} accent={q.accent} size={40} />
+              <AppText variant="caption" weight="medium" align="center" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                {q.label}
+              </AppText>
+            </Card>
+          ))}
+        </View>
+      </View>
+
       <View style={{ flexDirection: 'row', gap: space.md }}>
         <Card style={{ flex: 1, gap: space.sm }} onPress={() => router.push('/lease')}>
           <IconTile icon={IconFileText} size={34} />
@@ -141,17 +157,25 @@ export default function Dashboard() {
           accessibilityRole="button"
           style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg }}>
           <IconTile icon={IconClipboardList} size={34} />
-          <AppText weight="semibold">{t('home.activeRequests')}</AppText>
-          <View style={{ backgroundColor: palette.primarySoft, borderRadius: radius.pill, minWidth: 22, paddingHorizontal: 6 }}>
-            <AppText variant="caption" weight="bold" tone="primary" align="center">
-              {active.length}
-            </AppText>
+          {/* Where a language or a large text size is too long for one line, View All moves below whole. */}
+          <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: space.md, rowGap: 2 }}>
+            <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+              <AppText weight="semibold" style={{ flexShrink: 1 }}>
+                {t('home.activeRequests')}
+              </AppText>
+              <View style={{ backgroundColor: palette.primarySoft, borderRadius: radius.pill, minWidth: 22, paddingHorizontal: 6 }}>
+                <AppText variant="caption" weight="bold" tone="primary" align="center">
+                  {active.length}
+                </AppText>
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
+              <AppText variant="small" weight="semibold" tone="primary">
+                {t('common.viewAll')}
+              </AppText>
+              <Onward color={palette.primary} size={15} />
+            </View>
           </View>
-          <View style={{ flex: 1 }} />
-          <AppText variant="small" weight="semibold" tone="primary">
-            {t('common.viewAll')}
-          </AppText>
-          <Onward color={palette.primary} size={15} />
         </Pressable>
         {active.slice(0, 2).map((r) => (
           <Pressable
@@ -189,22 +213,6 @@ export default function Dashboard() {
           </View>
         </Pressable>
       ) : null}
-
-      <View style={{ gap: space.md }}>
-        <AppText variant="bodyLarge" weight="semibold">
-          {t('home.quickAccess')}
-        </AppText>
-        <View style={{ flexDirection: 'row', gap: space.sm }}>
-          {quick.map((q) => (
-            <Card key={q.label} onPress={() => router.push(q.href)} style={{ flex: 1, alignItems: 'center', paddingHorizontal: space.xs, gap: space.sm }}>
-              <IconTile icon={q.icon} accent={q.accent} size={40} />
-              <AppText variant="caption" weight="medium" align="center" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-                {q.label}
-              </AppText>
-            </Card>
-          ))}
-        </View>
-      </View>
     </Screen>
   );
 }

@@ -29,6 +29,7 @@ import {
   byLang,
   formatCardPlace,
   formatUnitsSummary,
+  fromTo,
   isCurrentLease,
   leaseStatusAccent,
   PAGE_STEP,
@@ -702,7 +703,7 @@ export default function StaffProperties() {
                       </AppText>
                       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: space.xs }}>
                         <AppText variant="caption" tone="muted">
-                          {l.startDate?.slice(0, 10) ?? '—'} → {l.endDate?.slice(0, 10) ?? '—'}
+                          {fromTo(l.startDate?.slice(0, 10) ?? '—', l.endDate?.slice(0, 10) ?? '—', code)}
                         </AppText>
                         <Onward />
                       </View>

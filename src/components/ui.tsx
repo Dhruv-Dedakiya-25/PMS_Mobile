@@ -578,20 +578,18 @@ export function SummaryStrip({
             key={`${item.label}-${idx}`}
             style={{
               width: cols === 2 && items.length % 2 === 1 && idx === items.length - 1 ? '100%' : cellWidth,
-              paddingHorizontal: space.xs,
-              gap: 2,
-              borderLeftWidth: idx % cols !== 0 ? 1 : 0,
-              borderLeftColor: palette.border,
+              flexDirection: 'row',
             }}>
-            <AppText variant="caption" tone="muted" numberOfLines={1}>
-              {item.label}
-            </AppText>
-            <AppText
-              variant="body"
-              weight="bold"
-              tone={item.tone ?? 'default'}>
-              {item.value}
-            </AppText>
+            {/* a line of its own rather than a border, so it keeps to the reading direction on web and phone */}
+            {idx % cols !== 0 ? <View style={{ width: 1, backgroundColor: palette.border }} /> : null}
+            <View style={{ flex: 1, paddingHorizontal: space.xs, gap: 2 }}>
+              <AppText variant="caption" tone="muted" numberOfLines={1}>
+                {item.label}
+              </AppText>
+              <AppText variant="body" weight="bold" tone={item.tone ?? 'default'}>
+                {item.value}
+              </AppText>
+            </View>
           </View>
         ))}
       </View>
@@ -608,22 +606,23 @@ export function ProgressBar({ percent, color, track }: { percent: number; color:
   );
 }
 
-/** Label on the start side, value on the end side: one line of a record's details. */
+/** Label on the start side, value on the end side, taking the room a short label leaves: one line of a record's details. */
 export function DetailRow({ label, value, first }: { label: string; value: ReactNode; first?: boolean }) {
   const palette = usePalette();
   const { isRTL } = useLanguage();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingVertical: space.md, borderTopWidth: first ? 0 : 1, borderTopColor: palette.border }}>
-      <AppText variant="small" tone="secondary" style={{ flex: 1 }}>
+      <AppText variant="small" tone="secondary" style={{ flexShrink: 0, maxWidth: '45%' }}>
         {label}
       </AppText>
-      <View style={{ flex: 1.3, alignItems: 'flex-end' }}>
+      <View style={{ flex: 1, alignItems: 'flex-end' }}>
         {typeof value === 'string' || typeof value === 'number' ? (
           <AppText variant="small" weight="medium" align={isRTL ? 'left' : 'right'}>
             {value}
           </AppText>
         ) : (
-          value
+          // a pill keeps to its own start side, so it is held at the end in a box its own size
+          <View style={{ maxWidth: '100%' }}>{value}</View>
         )}
       </View>
     </View>

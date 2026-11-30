@@ -325,7 +325,27 @@ export interface StaffInvoice {
   totalAmount: number;
   paidAmount: number;
   outstandingAmount: number;
+  subtotal?: number;
+  taxAmount?: number;
+  discountAmount?: number;
+  /** For rent raised by the billing run, the days it covers: "2026-09-01..2026-09-30". */
+  sourceRef?: string | null;
   notes?: string;
+}
+
+export interface StaffInvoiceDetail {
+  lines: {
+    id: string;
+    lineNo: number;
+    chargeType: string;
+    description: string;
+    quantity: number;
+    unitPrice: number;
+    taxRate?: number | null;
+    taxAmount: number;
+    lineTotal: number;
+  }[];
+  payments: { receiptId: string; receiptNumber: string; receiptDate: string; paymentMethod: string; amount: number }[];
 }
 
 export interface StaffReceipt {
@@ -439,6 +459,9 @@ export const getStaffLeaseCharges = () => apiGet<StaffLeaseCharge[]>('/LeaseChar
  * status filters are the upgrade path for thousands.
  */
 export const getStaffInvoices = () => apiGet<StaffInvoice[]>('/Invoice/getInvoice');
+export const getStaffInvoice = (id: string) => apiGet<StaffInvoice>(`/Invoice/getInvoice/${id}`);
+/** An invoice's lines and the payments received against it. */
+export const getStaffInvoiceDetail = (id: string) => apiGet<StaffInvoiceDetail>(`/Invoice/getInvoiceDetail/${id}`);
 export const getStaffReceipts = () => apiGet<StaffReceipt[]>('/Receipt/getReceipt');
 export const createStaffReceipt = (receipt: Partial<StaffReceipt>) =>
   apiPost<StaffReceipt>('/Receipt/createReceipt', receipt);

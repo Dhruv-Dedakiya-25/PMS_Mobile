@@ -29,7 +29,8 @@ import {
 import { useAppSession } from '@/auth/use-app-session';
 import { AppText } from '@/components/app-text';
 import { Page } from '@/components/page';
-import { Button, Card, Details, Onward, Pill, SectionHeader, SummaryStrip } from '@/components/ui';
+import { InvoiceCard, MoreList, OVERVIEW_STEP } from '@/components/staff-records';
+import { Card, Chips, Details, Onward, Pill, SectionHeader, Segmented, SummaryStrip } from '@/components/ui';
 import { useLanguage } from '@/i18n';
 import { daysUntil, longDate, omr } from '@/lib/format';
 import {
@@ -37,10 +38,9 @@ import {
   computeRenewalNumber,
   depositStatusAccent,
   effectiveInstallmentStatus,
-  effectiveInvoiceStatus,
   formatUnitTrail,
   installmentStatusAccent,
-  invoiceStatusAccent,
+  leaseDates,
   leaseEffectiveEnd,
   leaseStatusAccent,
   PAGE_STEP,
@@ -49,14 +49,20 @@ import {
   translateDepositStatus,
   translateDepositType,
   translateInstallmentStatus,
-  translateInvoiceStatus,
   translateLeaseStatus,
   translateRentFrequency,
+  unpaidInvoicesOf,
   wasEndedEarly,
   type PlaceLookupContext,
 } from '@/lib/staff-helpers';
 import { space } from '@/theme/tokens';
 
+type HistoryKind = 'leases' | 'installments' | 'invoices';
+
+/**
+ * A lease: its terms, deposits, charges and what is still to be paid on Overview; the leases
+ * before and after it and every instalment and invoice on History, one list at a time.
+ */
 export default function LeaseDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t } = useTranslation();
@@ -67,7 +73,6 @@ export default function LeaseDetail() {
   const canSeeTenant = accessTo('/staff/tenant') !== null;
   const canSeeUnit = accessTo('/staff/unit') !== null;
   const canSeeLease = accessTo('/staff/lease') !== null;
-  const canSeeInvoice = accessTo('/staff/invoice') !== null;
 
   const [lease, setLease] = useState<StaffLease | null>(null);
   const [allLeases, setAllLeases] = useState<StaffLease[]>([]);
@@ -80,7 +85,8 @@ export default function LeaseDetail() {
   const [charges, setCharges] = useState<StaffLeaseCharge[]>([]);
   const [installments, setInstallments] = useState<StaffInstallment[]>([]);
   const [invoices, setInvoices] = useState<StaffInvoice[]>([]);
-  const [instLimit, setInstLimit] = useState(PAGE_STEP);
+  const [tab, setTab] = useState<'overview' | 'history'>('overview');
+  const [historyKind, setHistoryKind] = useState<HistoryKind>('leases');
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -285,8 +291,106 @@ export default function LeaseDetail() {
     [lease?.leaseNumber, t],
   );
 
+  const unpaidInvoices = useMemo(() => unpaidInvoicesOf(invoices), [invoices]);
+  const unpaidInstallments = useMemo(
+    () => installments.filter((inst) => ['Due', 'Overdue'].includes(effectiveInstallmentStatus(inst))),
+    [installments],
+  );
+
+  const openHistory = (kind: HistoryKind) => {
+    setTab('history');
+    setHistoryKind(kind);
+  };
+
+  const invoiceRow = (inv: StaffInvoice) => <InvoiceCard key={inv.id} invoice={inv} />;
+
+  const installmentRow = (inst: StaffInstallment) => {
+    const eff = effectiveInstallmentStatus(inst);
+    return (
+      <Card key={inst.id} style={{ gap: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
+          <AppText weight="bold">
+            #{inst.installmentNo} • {inst.dueDate ? longDate(inst.dueDate, code) : '—'}
+          </AppText>
+          <Pill accent={installmentStatusAccent(eff)} label={translateInstallmentStatus(t, eff)} />
+        </View>
+        <AppText variant="small" weight="bold" tone="primary">
+          {omr(inst.totalDue, code)}
+        </AppText>
+      </Card>
+    );
+  };
+
+  /** The lease this one renewed, and the one that renewed it. */
+  const renewals = (
+    <>
+      {!previousLease && !renewedIntoLease ? (
+        <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
+          <AppText tone="secondary">{t('staff.noRenewalYet')}</AppText>
+        </Card>
+      ) : (
+        <>
+          {previousLease ? (
+            <Card
+              onPress={canSeeLease ? () => router.push(`/staff/lease/${previousLease.id}` as any) : undefined}
+              style={{ gap: 4 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.xs }}>
+                <AppText weight="bold" tone={canSeeLease ? 'primary' : 'default'}>
+                  {t('staff.renewedFromN', { value: previousLease.leaseNumber })}
+                </AppText>
+                <Pill
+                  accent={leaseStatusAccent(previousLease.status)}
+                  label={translateLeaseStatus(t, previousLease.status)}
+                />
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <AppText variant="caption" tone="muted">
+                  {leaseDates(previousLease, code)}
+                </AppText>
+                {canSeeLease ? <Onward /> : null}
+              </View>
+            </Card>
+          ) : null}
+
+          {renewedIntoLease ? (
+            <Card
+              onPress={canSeeLease ? () => router.push(`/staff/lease/${renewedIntoLease.id}` as any) : undefined}
+              style={{ gap: 4 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.xs }}>
+                <AppText weight="bold" tone={canSeeLease ? 'primary' : 'default'}>
+                  {t('staff.renewedIntoN', { value: renewedIntoLease.leaseNumber })}
+                </AppText>
+                <Pill
+                  accent={leaseStatusAccent(renewedIntoLease.status)}
+                  label={translateLeaseStatus(t, renewedIntoLease.status)}
+                />
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <AppText variant="caption" tone="muted">
+                  {leaseDates(renewedIntoLease, code)}
+                </AppText>
+                {canSeeLease ? <Onward /> : null}
+              </View>
+            </Card>
+          ) : null}
+        </>
+      )}
+    </>
+  );
+
+  const historyList =
+    historyKind === 'installments' ? (
+      <MoreList key="installments" items={installments} step={PAGE_STEP} empty={t('staff.noDataFound')} row={installmentRow} />
+    ) : historyKind === 'invoices' ? (
+      <MoreList key="invoices" items={invoices} step={PAGE_STEP} empty={t('staff.noDataFound')} row={invoiceRow} />
+    ) : (
+      renewals
+    );
+
   return (
     <Page
+      // a new tab starts at its top
+      key={tab}
       title={lease?.leaseNumber || t('staff.leaseDetails')}
       breadcrumbs={breadcrumbs}
       right={
@@ -365,257 +469,171 @@ export default function LeaseDetail() {
             </View>
           </Card>
 
-          {/* Lease Details & Terms */}
-          <Details
-            title={t('staff.leaseDetails')}
-            rows={[
-              [t('staff.status'), translateLeaseStatus(t, lease.status)],
-              [
-                t('staff.rentAmount'),
-                `${omr(lease.rentAmount, code)} / ${translateRentFrequency(t, lease.rentFrequency)}`,
-              ],
-              [t('staff.startDate'), lease.startDate ? longDate(lease.startDate, code) : '—'],
-              [t('staff.endDate'), effectiveEnd ? longDate(effectiveEnd, code) : '—'],
-              [t('staff.daysRemaining'), daysText],
-              [t('staff.signedDate'), lease.signedDate ? longDate(lease.signedDate, code) : '—'],
-              [
-                t('staff.noticePeriod'),
-                lease.noticePeriodDays != null ? t('staff.nDays', { value: String(lease.noticePeriodDays) }) : '—',
-              ],
-              [
-                t('staff.escalation'),
-                lease.escalationRuleRef ? t('staff.nRenewal', { value: `${lease.escalationRuleRef}%` }) : '—',
-              ],
-              [t('staff.renewal'), `#${renewalNumber}`],
+          <Segmented
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'overview', label: t('staff.overviewTab') },
+              { value: 'history', label: t('staff.historyTab') },
             ]}
           />
 
-          {/* Lease History (PreviousLeaseId and RenewedInto) */}
-          <View style={{ gap: space.sm }}>
-            <SectionHeader title={t('staff.leaseHistory')} />
-            {!previousLease && !renewedIntoLease ? (
-              <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                <AppText tone="secondary">{t('staff.noRenewalYet')}</AppText>
-              </Card>
-            ) : (
-              <>
-                {previousLease ? (
-                  <Card
-                    onPress={canSeeLease ? () => router.push(`/staff/lease/${previousLease.id}` as any) : undefined}
-                    style={{ gap: 4 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                      <AppText weight="bold" tone={canSeeLease ? 'primary' : 'default'}>
-                        {t('staff.renewedFromN', { value: previousLease.leaseNumber })}
-                      </AppText>
-                      <Pill
-                        accent={leaseStatusAccent(previousLease.status)}
-                        label={translateLeaseStatus(t, previousLease.status)}
-                      />
-                    </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <AppText variant="caption" tone="muted">
-                        {previousLease.startDate ? longDate(previousLease.startDate, code) : '—'} →{' '}
-                        {leaseEffectiveEnd(previousLease) ? longDate(leaseEffectiveEnd(previousLease)!, code) : '—'}
-                      </AppText>
-                      {canSeeLease ? <Onward /> : null}
-                    </View>
-                  </Card>
-                ) : null}
-
-                {renewedIntoLease ? (
-                  <Card
-                    onPress={canSeeLease ? () => router.push(`/staff/lease/${renewedIntoLease.id}` as any) : undefined}
-                    style={{ gap: 4 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                      <AppText weight="bold" tone={canSeeLease ? 'primary' : 'default'}>
-                        {t('staff.renewedIntoN', { value: renewedIntoLease.leaseNumber })}
-                      </AppText>
-                      <Pill
-                        accent={leaseStatusAccent(renewedIntoLease.status)}
-                        label={translateLeaseStatus(t, renewedIntoLease.status)}
-                      />
-                    </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <AppText variant="caption" tone="muted">
-                        {renewedIntoLease.startDate ? longDate(renewedIntoLease.startDate, code) : '—'} →{' '}
-                        {leaseEffectiveEnd(renewedIntoLease) ? longDate(leaseEffectiveEnd(renewedIntoLease)!, code) : '—'}
-                      </AppText>
-                      {canSeeLease ? <Onward /> : null}
-                    </View>
-                  </Card>
-                ) : null}
-              </>
-            )}
-          </View>
-
-          {/* Money sections (shown only to roles that can see Finance) */}
-          {canSeeFinance && (
-            <>
-              {/* Deposits held */}
-              <View style={{ gap: space.sm }}>
-                <SectionHeader title={`${t('staff.deposits')} (${omr(depositsHeldTotal, code)})`} count={deposits.length} />
-                {deposits.length === 0 ? (
-                  <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                    <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
-                  </Card>
-                ) : (
-                  deposits.map((dep) => (
-                    <Card key={dep.id} style={{ gap: 4 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                        <AppText weight="bold">{translateDepositType(t, dep.depositType)}</AppText>
-                        <Pill accent={depositStatusAccent(dep.status)} label={translateDepositStatus(t, dep.status)} />
-                      </View>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: space.xs }}>
-                        <AppText variant="caption" tone="secondary">
-                          {t('staff.requiredAmount')}: {omr(dep.requiredAmount, code)}
-                        </AppText>
-                        <AppText variant="caption" tone="secondary">
-                          {t('staff.receivedAmount')}: {omr(dep.receivedAmount, code)}
-                        </AppText>
-                        {dep.refundedAmount > 0 ? (
-                          <AppText variant="caption" tone="secondary">
-                            {t('staff.refundedAmount')}: {omr(dep.refundedAmount, code)}
-                          </AppText>
-                        ) : null}
-                      </View>
-                      <AppText variant="small" weight="bold" tone="primary">
-                        {t('staff.depositHeld')}: {omr(dep.balanceAmount, code)}
-                      </AppText>
-                    </Card>
-                  ))
-                )}
-              </View>
-
-              {/* Charge Schedule */}
-              <View style={{ gap: space.sm }}>
-                <SectionHeader title={t('staff.chargeSchedule')} count={charges.length} />
-                {charges.length === 0 ? (
-                  <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                    <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
-                  </Card>
-                ) : (
-                  charges.map((ch) => {
-                    const total = ch.amount * (1 + (ch.taxRate ?? 0) / 100);
-                    return (
-                      <Card key={ch.id} style={{ gap: 4 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                          <AppText weight="bold">{ch.description || translateChargeType(t, ch.chargeType)}</AppText>
-                          <AppText weight="bold" tone="primary">
-                            {omr(total, code)}
-                          </AppText>
-                        </View>
-                        <AppText variant="caption" tone="secondary">
-                          {[
-                            ch.frequency ? translateRentFrequency(t, ch.frequency) : undefined,
-                            `${t('staff.amount')}: ${omr(ch.amount, code)}`,
-                            ch.taxRate ? `${t('staff.tax')}: ${ch.taxRate}%` : undefined,
-                          ]
-                            .filter(Boolean)
-                            .join(' • ')}
-                        </AppText>
-                      </Card>
-                    );
-                  })
-                )}
-              </View>
-
-              {/* Instalments (paid / due / overdue, with totals) */}
-              <View style={{ gap: space.sm }}>
-                <SectionHeader title={t('staff.installmentsTab')} count={installments.length} />
-                <SummaryStrip
-                  columns={3}
-                  items={[
-                    {
-                      label: `${t('staff.installmentStatus.Paid')} (${installmentStats.paidCount})`,
-                      value: omr(installmentStats.paidTotal, code),
-                      tone: 'success',
-                    },
-                    {
-                      label: `${t('staff.installmentStatus.Due')} (${installmentStats.dueCount})`,
-                      value: omr(installmentStats.dueTotal, code),
-                      tone: 'warning',
-                    },
-                    {
-                      label: `${t('staff.installmentStatus.Overdue')} (${installmentStats.overdueCount})`,
-                      value: omr(installmentStats.overdueTotal, code),
-                      tone: installmentStats.overdueCount > 0 ? 'danger' : 'default',
-                    },
+          {tab === 'history' ? (
+            <View style={{ gap: space.sm }}>
+              {canSeeFinance ? (
+                <Chips
+                  value={historyKind}
+                  onChange={setHistoryKind}
+                  options={[
+                    { value: 'leases', label: t('staff.leasesTab') },
+                    { value: 'installments', label: t('staff.installmentsTab') },
+                    { value: 'invoices', label: t('staff.invoicesTab') },
                   ]}
                 />
-                {installments.length === 0 ? (
-                  <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                    <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
-                  </Card>
-                ) : (
-                  <>
-                    {installments.slice(0, instLimit).map((inst) => {
-                      const eff = effectiveInstallmentStatus(inst);
-                      return (
-                        <Card key={inst.id} style={{ gap: 4 }}>
+              ) : null}
+              {historyList}
+            </View>
+          ) : (
+            <>
+              {/* Lease Details & Terms */}
+              <Details
+                title={t('staff.leaseDetails')}
+                rows={[
+                  [t('staff.status'), translateLeaseStatus(t, lease.status)],
+                  [
+                    t('staff.rentAmount'),
+                    `${omr(lease.rentAmount, code)} / ${translateRentFrequency(t, lease.rentFrequency)}`,
+                  ],
+                  [t('staff.startDate'), lease.startDate ? longDate(lease.startDate, code) : '—'],
+                  [t('staff.endDate'), effectiveEnd ? longDate(effectiveEnd, code) : '—'],
+                  [t('staff.daysRemaining'), daysText],
+                  [t('staff.signedDate'), lease.signedDate ? longDate(lease.signedDate, code) : '—'],
+                  [
+                    t('staff.noticePeriod'),
+                    lease.noticePeriodDays != null ? t('staff.nDays', { value: String(lease.noticePeriodDays) }) : '—',
+                  ],
+                  [
+                    t('staff.escalation'),
+                    lease.escalationRuleRef ? t('staff.nRenewal', { value: `${lease.escalationRuleRef}%` }) : '—',
+                  ],
+                  [t('staff.renewal'), `#${renewalNumber}`],
+                ]}
+              />
+
+              {/* Money sections (shown only to roles that can see Finance) */}
+              {canSeeFinance && (
+                <>
+                  {/* Deposits held */}
+                  <View style={{ gap: space.sm }}>
+                    <SectionHeader title={`${t('staff.deposits')} (${omr(depositsHeldTotal, code)})`} count={deposits.length} />
+                    {deposits.length === 0 ? (
+                      <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
+                        <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
+                      </Card>
+                    ) : (
+                      deposits.map((dep) => (
+                        <Card key={dep.id} style={{ gap: 4 }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                            <AppText weight="bold">
-                              #{inst.installmentNo} • {inst.dueDate ? longDate(inst.dueDate, code) : '—'}
+                            <AppText weight="bold">{translateDepositType(t, dep.depositType)}</AppText>
+                            <Pill accent={depositStatusAccent(dep.status)} label={translateDepositStatus(t, dep.status)} />
+                          </View>
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: space.xs }}>
+                            <AppText variant="caption" tone="secondary">
+                              {t('staff.requiredAmount')}: {omr(dep.requiredAmount, code)}
                             </AppText>
-                            <Pill accent={installmentStatusAccent(eff)} label={translateInstallmentStatus(t, eff)} />
+                            <AppText variant="caption" tone="secondary">
+                              {t('staff.receivedAmount')}: {omr(dep.receivedAmount, code)}
+                            </AppText>
+                            {dep.refundedAmount > 0 ? (
+                              <AppText variant="caption" tone="secondary">
+                                {t('staff.refundedAmount')}: {omr(dep.refundedAmount, code)}
+                              </AppText>
+                            ) : null}
                           </View>
                           <AppText variant="small" weight="bold" tone="primary">
-                            {omr(inst.totalDue, code)}
+                            {t('staff.depositHeld')}: {omr(dep.balanceAmount, code)}
                           </AppText>
                         </Card>
-                      );
-                    })}
-                    {installments.length > instLimit ? (
-                      <Button
-                        tone="outline"
-                        compact
-                        label={t('staff.showMore', { count: installments.length - instLimit })}
-                        onPress={() => setInstLimit((n) => n + PAGE_STEP)}
-                      />
-                    ) : null}
-                  </>
-                )}
-              </View>
+                      ))
+                    )}
+                  </View>
 
-              {/* Invoices for this lease */}
-              <View style={{ gap: space.sm }}>
-                <SectionHeader title={t('staff.invoicesTab')} count={invoices.length} />
-                {invoices.length === 0 ? (
-                  <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
-                    <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
-                  </Card>
-                ) : (
-                  invoices.map((inv) => {
-                    const eff = effectiveInvoiceStatus(inv);
-                    return (
-                      <Card
-                        key={inv.id}
-                        onPress={canSeeInvoice ? () => router.push(`/staff/invoice/${inv.id}` as any) : undefined}
-                        style={{ gap: 4 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                          <AppText weight="bold">{inv.invoiceNumber}</AppText>
-                          <Pill accent={invoiceStatusAccent(eff)} label={translateInvoiceStatus(t, eff)} />
-                        </View>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <AppText variant="small" weight="bold" tone="primary">
-                            {omr(inv.totalAmount, code)}
-                          </AppText>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
-                            <AppText variant="caption" tone="muted">
-                              {t('staff.dueDate')}: {inv.dueDate ? longDate(inv.dueDate, code) : '—'}
-                            </AppText>
-                            {canSeeInvoice ? <Onward /> : null}
-                          </View>
-                        </View>
-                        {inv.outstandingAmount > 0 ? (
-                          <AppText variant="caption" tone="danger">
-                            {t('staff.outstanding')}: {omr(inv.outstandingAmount, code)}
-                          </AppText>
-                        ) : null}
+                  {/* Charge Schedule */}
+                  <View style={{ gap: space.sm }}>
+                    <SectionHeader title={t('staff.chargeSchedule')} count={charges.length} />
+                    {charges.length === 0 ? (
+                      <Card style={{ alignItems: 'center', paddingVertical: space.lg }}>
+                        <AppText tone="secondary">{t('staff.noDataFound')}</AppText>
                       </Card>
-                    );
-                  })
-                )}
-              </View>
+                    ) : (
+                      charges.map((ch) => {
+                        const total = ch.amount * (1 + (ch.taxRate ?? 0) / 100);
+                        return (
+                          <Card key={ch.id} style={{ gap: 4 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
+                              <AppText weight="bold">{ch.description || translateChargeType(t, ch.chargeType)}</AppText>
+                              <AppText weight="bold" tone="primary">
+                                {omr(total, code)}
+                              </AppText>
+                            </View>
+                            <AppText variant="caption" tone="secondary">
+                              {[
+                                ch.frequency ? translateRentFrequency(t, ch.frequency) : undefined,
+                                `${t('staff.amount')}: ${omr(ch.amount, code)}`,
+                                ch.taxRate ? `${t('staff.tax')}: ${ch.taxRate}%` : undefined,
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')}
+                            </AppText>
+                          </Card>
+                        );
+                      })
+                    )}
+                  </View>
+
+                  {/* Totals of every instalment, then the ones still to be paid */}
+                  <View style={{ gap: space.sm }}>
+                    <SectionHeader
+                      title={t('staff.installmentsTab')}
+                      count={unpaidInstallments.length}
+                      action={installments.length > unpaidInstallments.length ? t('common.viewAll') : undefined}
+                      onAction={() => openHistory('installments')}
+                    />
+                    <SummaryStrip
+                      columns={3}
+                      items={[
+                        {
+                          label: `${t('staff.installmentStatus.Paid')} (${installmentStats.paidCount})`,
+                          value: omr(installmentStats.paidTotal, code),
+                          tone: 'success',
+                        },
+                        {
+                          label: `${t('staff.installmentStatus.Due')} (${installmentStats.dueCount})`,
+                          value: omr(installmentStats.dueTotal, code),
+                          tone: 'warning',
+                        },
+                        {
+                          label: `${t('staff.installmentStatus.Overdue')} (${installmentStats.overdueCount})`,
+                          value: omr(installmentStats.overdueTotal, code),
+                          tone: installmentStats.overdueCount > 0 ? 'danger' : 'default',
+                        },
+                      ]}
+                    />
+                    <MoreList items={unpaidInstallments} step={OVERVIEW_STEP} empty={t('staff.noDataFound')} row={installmentRow} />
+                  </View>
+
+                  {/* Invoices still to be paid */}
+                  <View style={{ gap: space.sm }}>
+                    <SectionHeader
+                      title={t('staff.unpaidInvoices')}
+                      count={unpaidInvoices.length}
+                      action={invoices.length > unpaidInvoices.length ? t('common.viewAll') : undefined}
+                      onAction={() => openHistory('invoices')}
+                    />
+                    <MoreList items={unpaidInvoices} step={OVERVIEW_STEP} empty={t('staff.noDataFound')} row={invoiceRow} />
+                  </View>
+                </>
+              )}
             </>
           )}
         </View>
