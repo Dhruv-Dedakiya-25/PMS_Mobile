@@ -76,7 +76,11 @@ export default function NewMaintenanceRequest() {
       if (!granted) return;
     }
     const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.6 };
-    const result = camera && Platform.OS !== 'web' ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
+    // A tablet without a camera opens the photos instead.
+    const result =
+      camera && Platform.OS !== 'web'
+        ? await ImagePicker.launchCameraAsync(options).catch(() => ImagePicker.launchImageLibraryAsync(options))
+        : await ImagePicker.launchImageLibraryAsync(options);
     if (result.canceled) return;
     // Shrunk as soon as it is picked, so the preview shows exactly what will be sent.
     const uri = await shrinkPhoto(result.assets[0]).catch(() => result.assets[0].uri);

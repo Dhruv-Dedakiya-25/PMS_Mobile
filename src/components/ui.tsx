@@ -365,6 +365,8 @@ export function Select<T extends string>({
               paddingBottom: Math.max(insets.bottom, space.lg),
               width: '100%',
               maxWidth: 520,
+              // With a search box the height is fixed, so a short result list never drops behind the keyboard.
+              height: searchable ? '85%' : undefined,
               alignSelf: 'center',
             }}>
             <View style={{ alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: palette.border, marginBottom: space.md }} />
@@ -410,7 +412,7 @@ export function Select<T extends string>({
                 ) : null}
               </View>
             ) : null}
-            <ScrollView style={{ maxHeight: 420 }} keyboardShouldPersistTaps="handled">
+            <ScrollView style={searchable ? { flex: 1 } : { maxHeight: 420 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
               {filteredOptions.map((o) => {
                 const on = o.value === value;
                 return (

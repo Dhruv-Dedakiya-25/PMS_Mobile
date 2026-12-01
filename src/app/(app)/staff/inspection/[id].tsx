@@ -304,9 +304,10 @@ export default function StaffInspectionDetail() {
       if (!granted) return;
     }
     const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.6 };
+    // A tablet without a camera opens the photos instead.
     const result =
       camera && Platform.OS !== 'web'
-        ? await ImagePicker.launchCameraAsync(options)
+        ? await ImagePicker.launchCameraAsync(options).catch(() => ImagePicker.launchImageLibraryAsync(options))
         : await ImagePicker.launchImageLibraryAsync(options);
     if (result.canceled) return;
 
