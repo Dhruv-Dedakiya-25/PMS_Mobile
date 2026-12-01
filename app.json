@@ -16,7 +16,8 @@
       }
     },
     "android": {
-      "package": "om.co.sactech.estateflow",
+      "package": "com.estateflowapp.app",
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "predictiveBackGestureEnabled": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/android-icon-foreground.png",
