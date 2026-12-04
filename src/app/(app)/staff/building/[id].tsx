@@ -10,16 +10,19 @@ import {
   getStaffProperties,
   getStaffTenants,
   getStaffUnits,
+  getStaffUnitTypes,
   type StaffBuilding,
   type StaffFloorZone,
   type StaffLease,
   type StaffProperty,
   type StaffTenant,
   type StaffUnit,
+  type StaffUnitType,
 } from '@/api/staff';
 import { AppText } from '@/components/app-text';
 import { Page } from '@/components/page';
-import { Card, Onward, Pill, ProgressBar, SearchFilterBar, SectionHeader, SummaryStrip } from '@/components/ui';
+import { Card, Onward, Pill, ProgressBar, SearchFilterBar, SectionHeader, Segmented, SummaryStrip } from '@/components/ui';
+import { UnitTypeList } from '@/components/unit-type-list';
 import { useLanguage } from '@/i18n';
 import {
   byLang,
@@ -45,6 +48,9 @@ export default function BuildingDetail() {
   const [units, setUnits] = useState<StaffUnit[]>([]);
   const [leases, setLeases] = useState<StaffLease[]>([]);
   const [tenants, setTenants] = useState<StaffTenant[]>([]);
+  const [unitTypes, setUnitTypes] = useState<StaffUnitType[]>([]);
+  // Unit types first; the floors are the other view.
+  const [view, setView] = useState<'types' | 'floors'>('types');
 
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -53,15 +59,16 @@ export default function BuildingDetail() {
 
   const loadAll = useCallback(async () => {
     const quiet = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[]);
-    const [allProps, allBuildings, allFloors, allUnits, allLeases, allTenants] = await Promise.all([
+    const [allProps, allBuildings, allFloors, allUnits, allLeases, allTenants, allUnitTypes] = await Promise.all([
       getStaffProperties(),
       getStaffBuildings(),
       quiet(getStaffFloorZones()),
       getStaffUnits(),
       quiet(getStaffLeases()),
       quiet(getStaffTenants()),
+      quiet(getStaffUnitTypes()),
     ]);
-    return { allProps, allBuildings, allFloors, allUnits, allLeases, allTenants };
+    return { allProps, allBuildings, allFloors, allUnits, allLeases, allTenants, allUnitTypes };
   }, []);
 
   const applyData = useCallback(
@@ -74,6 +81,7 @@ export default function BuildingDetail() {
       setUnits(res.allUnits.filter((u) => u.buildingId === id));
       setLeases(b ? res.allLeases.filter((l) => l.propertyId === b.propertyId) : []);
       setTenants(res.allTenants);
+      setUnitTypes(res.allUnitTypes);
       setError(null);
     },
     [id],
@@ -183,6 +191,8 @@ export default function BuildingDetail() {
   return (
     <Page
       title={bldName}
+      // The property is the trail above, so only the code is left to show.
+      right={building ? <Pill accent="teal" label={building.buildingCode} /> : undefined}
       breadcrumbs={breadcrumbs}
       loading={loading}
       refreshing={refreshing}
@@ -191,20 +201,6 @@ export default function BuildingDetail() {
       onRetry={() => fetchData(false)}>
       {building && (
         <View style={{ gap: space.md }}>
-          <Card style={{ gap: space.xs }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-              <AppText variant="bodyLarge" weight="bold" style={{ flex: 1 }}>
-                {bldName}
-              </AppText>
-              <Pill accent="teal" label={building.buildingCode} />
-            </View>
-            {propName ? (
-              <AppText variant="caption" tone="secondary">
-                {propName}
-              </AppText>
-            ) : null}
-          </Card>
-
           <SummaryStrip
             items={[
               { label: t('staff.totalUnits'), value: stats.total },
@@ -264,7 +260,18 @@ export default function BuildingDetail() {
             </View>
           ) : (
             <View style={{ gap: space.lg }}>
-              {topFloors.length > 0 ? (
+              <Segmented
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: 'types', label: t('staff.unitTypesSection') },
+                  { value: 'floors', label: t('staff.floorsSection') },
+                ]}
+              />
+              {view === 'types' ? (
+                <UnitTypeList units={units} leases={leases} unitTypes={unitTypes} tenants={tenants} floors={floors} code={code} />
+              ) : null}
+              {view === 'floors' && topFloors.length > 0 ? (
                 <View style={{ gap: space.sm }}>
                   <SectionHeader title={t('staff.floorsSection')} count={topFloors.length} />
                   {topFloors.map((fl) => {
@@ -306,7 +313,7 @@ export default function BuildingDetail() {
                 </View>
               ) : null}
 
-              {otherUnits.length > 0 ? (
+              {view === 'floors' && otherUnits.length > 0 ? (
                 <View style={{ gap: space.sm }}>
                   <SectionHeader title={t('staff.otherUnits')} count={otherUnits.length} />
                   {otherUnits.map((u) => {

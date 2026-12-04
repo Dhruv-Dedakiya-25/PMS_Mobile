@@ -35,6 +35,8 @@ export function Page({ title, breadcrumbs, right, children, footer, back = true,
   const insets = useSafeAreaInsets();
   const { isRTL } = useLanguage();
   const Back = isRTL ? IconArrowRight : IconArrowLeft;
+  // The trail ends at the page before this one: a last step named like the title would only repeat it.
+  const trail = breadcrumbs?.length && breadcrumbs[breadcrumbs.length - 1].label === title ? breadcrumbs.slice(0, -1) : breadcrumbs;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: palette.bg, direction: isRTL ? 'rtl' : 'ltr' }} behavior="padding">
@@ -55,9 +57,9 @@ export function Page({ title, breadcrumbs, right, children, footer, back = true,
         {/* in a box of its own, so a pill lines up with the title instead of the top */}
         {right ? <View>{right}</View> : null}
       </View>
-      {breadcrumbs && breadcrumbs.length > 0 ? (
+      {trail && trail.length > 0 ? (
         <View style={{ ...contentColumn, paddingHorizontal: space.xl, paddingBottom: space.xs }}>
-          <Breadcrumb items={breadcrumbs} />
+          <Breadcrumb items={trail} />
         </View>
       ) : null}
       <ScrollView

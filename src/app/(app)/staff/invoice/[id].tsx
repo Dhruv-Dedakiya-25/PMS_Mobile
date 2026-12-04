@@ -149,6 +149,15 @@ export default function InvoiceDetail() {
     <Page
       title={invoice?.invoiceNumber || t('staff.invoiceDetails')}
       breadcrumbs={breadcrumbs}
+      // The number is the title, so the status sits beside it rather than in a card below.
+      right={
+        invoice ? (
+          <Pill
+            accent={invoiceStatusAccent(effectiveInvoiceStatus(invoice))}
+            label={translateInvoiceStatus(t, effectiveInvoiceStatus(invoice))}
+          />
+        ) : undefined
+      }
       loading={loading}
       refreshing={refreshing}
       onRefresh={() => fetchData(true)}
@@ -157,16 +166,6 @@ export default function InvoiceDetail() {
       {data && invoice && (
         <View style={{ gap: space.md }}>
           <Card style={{ gap: space.md }}>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.xs }}>
-              <AppText variant="bodyLarge" weight="bold">
-                {invoice.invoiceNumber}
-              </AppText>
-              <Pill
-                accent={invoiceStatusAccent(effectiveInvoiceStatus(invoice))}
-                label={translateInvoiceStatus(t, effectiveInvoiceStatus(invoice))}
-              />
-            </View>
-
             <View style={{ gap: space.xs }}>
               <AppText variant="caption" tone="secondary">
                 {t('staff.totalAmount')}

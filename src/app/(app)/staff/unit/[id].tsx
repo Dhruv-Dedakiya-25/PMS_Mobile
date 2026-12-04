@@ -196,14 +196,6 @@ export default function UnitDetail() {
   const propName = property ? byLang(code, property.propertyNameEn, property.propertyNameAr) : '—';
   const bldName = building ? byLang(code, building.buildingNameEn, building.buildingNameAr) : '—';
   const topFloor = parentFloor ?? floor;
-  const floorLabel = useMemo(() => {
-    if (!floor) return '—';
-    if (parentFloor) {
-      return `${byLang(code, parentFloor.nameEn, parentFloor.nameAr)} › ${byLang(code, floor.nameEn, floor.nameAr)}`;
-    }
-    return byLang(code, floor.nameEn, floor.nameAr);
-  }, [floor, parentFloor, code]);
-
   const typeLabel = useMemo(() => {
     const utName = unitType ? byLang(code, unitType.nameEn, unitType.nameAr) : '';
     const ptName = propertyType ? byLang(code, propertyType.nameEn, propertyType.nameAr) : '';
@@ -358,23 +350,14 @@ export default function UnitDetail() {
             <>
               <Details
                 title={t('staff.unitDetails')}
+                // The code is the title, the status sits beside it and property, building and floor are the trail above.
                 rows={[
-                  [t('staff.code'), unit.unitCode],
-                  [t('staff.name'), unitTitle],
+                  ...(unitTitle && unitTitle !== unit.unitCode ? [[t('staff.name'), unitTitle] as [string, string]] : []),
                   [t('staff.type'), typeLabel],
-                  [
-                    t('staff.status'),
-                    <View key="status" style={{ alignSelf: 'flex-end' }}>
-                      <Pill accent={unitStatusAccent(unit.status)} label={translateUnitStatus(t, unit.status)} />
-                    </View>,
-                  ],
                   [t('staff.beds'), String(unit.bedrooms ?? 0)],
                   [t('staff.baths'), String(unit.bathrooms ?? 0)],
                   [t('staff.area'), `${unit.areaSqm ?? 0} ${t('staff.sqm')}`],
                   [t('staff.furnishingLabel'), translateFurnishing(t, unit.furnishingStatus)],
-                  [t('staff.property'), propName],
-                  [t('staff.building'), bldName],
-                  [t('staff.floor'), floorLabel],
                 ]}
               />
 

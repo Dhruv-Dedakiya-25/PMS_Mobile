@@ -405,15 +405,8 @@ export default function LeaseDetail() {
       onRetry={() => fetchData(false)}>
       {lease && (
         <View style={{ gap: space.md }}>
-          {/* Top rent & status card */}
+          {/* The lease number and status are the title and the pill beside it, so the card starts with the rent. */}
           <Card style={{ gap: space.md }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-              <AppText variant="bodyLarge" weight="bold">
-                {lease.leaseNumber}
-              </AppText>
-              <Pill accent={leaseStatusAccent(lease.status)} label={translateLeaseStatus(t, lease.status)} />
-            </View>
-
             <View style={{ gap: space.xs }}>
               <AppText variant="caption" tone="secondary">
                 {t('staff.rentAmount')}
@@ -498,12 +491,8 @@ export default function LeaseDetail() {
               {/* Lease Details & Terms */}
               <Details
                 title={t('staff.leaseDetails')}
+                // Status and rent are at the top of the screen.
                 rows={[
-                  [t('staff.status'), translateLeaseStatus(t, lease.status)],
-                  [
-                    t('staff.rentAmount'),
-                    `${omr(lease.rentAmount, code)} / ${translateRentFrequency(t, lease.rentFrequency)}`,
-                  ],
                   [t('staff.startDate'), lease.startDate ? longDate(lease.startDate, code) : '—'],
                   [t('staff.endDate'), effectiveEnd ? longDate(effectiveEnd, code) : '—'],
                   [t('staff.daysRemaining'), daysText],

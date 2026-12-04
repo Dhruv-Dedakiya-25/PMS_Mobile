@@ -518,16 +518,30 @@ export default function StaffTenantDetail() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
               <Avatar name={tenant.displayNameEn || tenantName} size={52} />
               <View style={{ flex: 1, gap: 4 }}>
-                <AppText variant="bodyLarge" weight="bold">
-                  {tenantName}
-                </AppText>
+                {/* The name is the screen title and the status sits beside it; the card holds the code and how to reach the tenant. */}
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.xs }}>
                   <Pill accent="primary" label={tenant.tenantNumber} />
-                  <Pill
-                    accent={tenant.isActive ? 'success' : 'danger'}
-                    label={tenant.isActive ? t('staff.active') : t('staff.inactive')}
-                  />
                 </View>
+                {tenant.primaryMobile ? (
+                  <Pressable
+                    accessibilityRole="link"
+                    accessibilityLabel={t('staff.mobile')}
+                    onPress={() => void Linking.openURL(`tel:${tenant.primaryMobile.replace(/\s+/g, '')}`)}>
+                    <AppText variant="small" weight="semibold" tone="primary">
+                      {ltr(tenant.primaryMobile)}
+                    </AppText>
+                  </Pressable>
+                ) : null}
+                {tenant.primaryEmail ? (
+                  <Pressable
+                    accessibilityRole="link"
+                    accessibilityLabel={t('staff.email')}
+                    onPress={() => void Linking.openURL(`mailto:${tenant.primaryEmail}`)}>
+                    <AppText variant="small" weight="semibold" tone="primary" numberOfLines={1}>
+                      {tenant.primaryEmail}
+                    </AppText>
+                  </Pressable>
+                ) : null}
               </View>
             </View>
           </Card>
@@ -555,36 +569,9 @@ export default function StaffTenantDetail() {
               <Details
                 title={t('staff.tenantProfile')}
                 rows={[
-                  [t('staff.tenantCode'), tenant.tenantNumber || '—'],
                   [t('staff.tenantType'), translateTenantType(t, tenant.tenantType)],
                   [t('staff.category'), tenant.tenantCategory || '—'],
                   [t('staff.nationality'), tenant.nationalityCode || '—'],
-                  [
-                    t('staff.mobile'),
-                    tenant.primaryMobile ? (
-                      <Pressable
-                        key="mobile"
-                        onPress={() => void Linking.openURL(`tel:${tenant.primaryMobile.replace(/\s+/g, '')}`)}>
-                        <AppText variant="small" weight="semibold" tone="primary">
-                          {ltr(tenant.primaryMobile)}
-                        </AppText>
-                      </Pressable>
-                    ) : (
-                      '—'
-                    ),
-                  ],
-                  [
-                    t('staff.email'),
-                    tenant.primaryEmail ? (
-                      <Pressable key="email" onPress={() => void Linking.openURL(`mailto:${tenant.primaryEmail}`)}>
-                        <AppText variant="small" weight="semibold" tone="primary" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
-                          {tenant.primaryEmail}
-                        </AppText>
-                      </Pressable>
-                    ) : (
-                      '—'
-                    ),
-                  ],
                   ...(tenant.tenantType && tenant.tenantType !== 'Individual'
                     ? ([
                         [t('staff.authorisedSignatories'), signatoriesText],
@@ -595,10 +582,8 @@ export default function StaffTenantDetail() {
                   [t('staff.displayNameArabic'), tenant.displayNameAr || '—'],
                   [t('staff.onboarded'), tenant.createdAtUtc ? longDate(tenant.createdAtUtc, code) : '—'],
                   [t('staff.preferredLanguage'), preferredLangLabel],
-                  [t('staff.createdAt'), tenant.createdAtUtc ? longDate(tenant.createdAtUtc, code) : '—'],
                   [t('staff.modifiedAt'), tenant.updatedAtUtc ? longDate(tenant.updatedAtUtc, code) : '—'],
                   [t('staff.occupants'), t('staff.nRegistered', { value: String(uniqueOccupants.length) })],
-                  [t('staff.status'), tenant.isActive ? t('staff.active') : t('staff.inactive')],
                 ]}
               />
 

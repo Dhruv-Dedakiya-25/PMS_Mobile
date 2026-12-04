@@ -11,6 +11,7 @@ import {
   getStaffPropertyTypes,
   getStaffTenants,
   getStaffUnits,
+  getStaffUnitTypes,
   type StaffBuilding,
   type StaffFloorZone,
   type StaffLease,
@@ -18,10 +19,12 @@ import {
   type StaffPropertyType,
   type StaffTenant,
   type StaffUnit,
+  type StaffUnitType,
 } from '@/api/staff';
 import { AppText } from '@/components/app-text';
 import { Page } from '@/components/page';
-import { Card, Onward, Pill, ProgressBar, SearchFilterBar, SectionHeader, SummaryStrip } from '@/components/ui';
+import { Card, Onward, Pill, ProgressBar, SearchFilterBar, SectionHeader, Segmented, SummaryStrip } from '@/components/ui';
+import { UnitTypeList } from '@/components/unit-type-list';
 import { useLanguage } from '@/i18n';
 import {
   byLang,
@@ -49,6 +52,9 @@ export default function PropertyDetail() {
   const [units, setUnits] = useState<StaffUnit[]>([]);
   const [leases, setLeases] = useState<StaffLease[]>([]);
   const [tenants, setTenants] = useState<StaffTenant[]>([]);
+  const [unitTypes, setUnitTypes] = useState<StaffUnitType[]>([]);
+  // Unit types first; the floors are the other view.
+  const [view, setView] = useState<'types' | 'floors'>('types');
 
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -57,7 +63,7 @@ export default function PropertyDetail() {
 
   const loadAll = useCallback(async () => {
     const quiet = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[]);
-    const [allProps, allTypes, allBuildings, allFloors, allUnits, allLeases, allTenants] = await Promise.all([
+    const [allProps, allTypes, allBuildings, allFloors, allUnits, allLeases, allTenants, allUnitTypes] = await Promise.all([
       getStaffProperties(),
       quiet(getStaffPropertyTypes()),
       quiet(getStaffBuildings()),
@@ -65,8 +71,9 @@ export default function PropertyDetail() {
       getStaffUnits(),
       quiet(getStaffLeases()),
       quiet(getStaffTenants()),
+      quiet(getStaffUnitTypes()),
     ]);
-    return { allProps, allTypes, allBuildings, allFloors, allUnits, allLeases, allTenants };
+    return { allProps, allTypes, allBuildings, allFloors, allUnits, allLeases, allTenants, allUnitTypes };
   }, []);
 
   const applyData = useCallback(
@@ -81,6 +88,7 @@ export default function PropertyDetail() {
       setUnits(res.allUnits.filter((u) => u.propertyId === id));
       setLeases(res.allLeases.filter((l) => l.propertyId === id));
       setTenants(res.allTenants);
+      setUnitTypes(res.allUnitTypes);
       setError(null);
     },
     [id],
@@ -231,16 +239,14 @@ export default function PropertyDetail() {
       onRetry={() => fetchData(false)}>
       {property && (
         <View style={{ gap: space.md }}>
+          {/* The name is the screen title, so the card starts with the code. */}
           <Card style={{ gap: space.xs }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-              <AppText variant="bodyLarge" weight="bold" style={{ flex: 1 }}>
-                {propName}
+              <AppText variant="caption" tone="secondary" style={{ flex: 1 }}>
+                {[propTypeName, structureLabel, property.city].filter(Boolean).join(' • ')}
               </AppText>
               <Pill accent="teal" label={property.propertyCode} />
             </View>
-            <AppText variant="caption" tone="secondary">
-              {[propTypeName, structureLabel, property.city].filter(Boolean).join(' • ')}
-            </AppText>
             {property.addressLine1 ? (
               <AppText variant="caption" tone="muted">
                 {property.addressLine1}
@@ -267,8 +273,19 @@ export default function PropertyDetail() {
 
           {singleBuilding ? (
             <View style={{ gap: space.md }}>
-              <SectionHeader title={t('staff.floorsSection')} count={singleBuildingFloors.length} />
-              {singleBuildingFloors.map((fl) => {
+              <Segmented
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: 'types', label: t('staff.unitTypesSection') },
+                  { value: 'floors', label: t('staff.floorsSection') },
+                ]}
+              />
+              {view === 'types' ? (
+                <UnitTypeList units={units} leases={leases} unitTypes={unitTypes} tenants={tenants} floors={floors} code={code} />
+              ) : null}
+              {view === 'floors' ? <SectionHeader title={t('staff.floorsSection')} count={singleBuildingFloors.length} /> : null}
+              {view === 'floors' && singleBuildingFloors.map((fl) => {
                 const childZoneIds = new Set(
                   floors.filter((z) => z.parentFloorZoneId === fl.id).map((z) => z.id),
                 );
@@ -295,7 +312,7 @@ export default function PropertyDetail() {
                 );
               })}
 
-              {singleBuildingOtherUnits.length > 0 ? (
+              {view === 'floors' && singleBuildingOtherUnits.length > 0 ? (
                 <View style={{ gap: space.sm }}>
                   <SectionHeader title={t('staff.otherUnits')} count={singleBuildingOtherUnits.length} />
                   {singleBuildingOtherUnits.map((u) => (
@@ -368,49 +385,15 @@ export default function PropertyDetail() {
               ) : null}
 
               {looseUnitGroups.length > 0 ? (
-                <View style={{ gap: space.sm }}>
-                  <SectionHeader
-                    title={t('staff.villasOtherSpaces')}
-                    count={units.filter((u) => !u.buildingId).length}
-                  />
-                  {looseUnitGroups.map((group) => (
-                    <View key={group.typeLabel} style={{ gap: space.sm }}>
-                      <AppText variant="small" weight="semibold" tone="secondary">
-                        {group.typeLabel} ({group.items.length})
-                      </AppText>
-                      {group.items.map((u) => {
-                        const curLease = currentLeaseByUnit.get(u.id);
-                        const tenant = curLease ? tenantById.get(curLease.tenantId) : undefined;
-                        const uName = byLang(code, u.unitNameEn || u.unitCode, u.unitNameAr);
-                        return (
-                          <Card
-                            key={u.id}
-                            onPress={() => router.push(`/staff/unit/${u.id}` as any)}
-                            style={{ gap: space.xs }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-                              <AppText weight="bold" style={{ flex: 1 }}>
-                                {u.unitCode}
-                                {uName && uName !== u.unitCode ? ` · ${uName}` : ''}
-                              </AppText>
-                              <Pill accent={unitStatusAccent(u.status)} label={translateUnitStatus(t, u.status)} />
-                            </View>
-                            {tenant ? (
-                              <AppText variant="caption" tone="secondary">
-                                {byLang(code, tenant.displayNameEn, tenant.displayNameAr)}
-                              </AppText>
-                            ) : null}
-                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                              <AppText variant="caption" tone="muted">
-                                {unitSpecsText(u, t)}
-                              </AppText>
-                              <Onward />
-                            </View>
-                          </Card>
-                        );
-                      })}
-                    </View>
-                  ))}
-                </View>
+                <UnitTypeList
+                  title={t('staff.villasOtherSpaces')}
+                  units={units.filter((u) => !u.buildingId)}
+                  leases={leases}
+                  unitTypes={unitTypes}
+                  tenants={tenants}
+                  floors={floors}
+                  code={code}
+                />
               ) : null}
 
               {buildingGroups.length === 0 && looseUnitGroups.length === 0 ? (

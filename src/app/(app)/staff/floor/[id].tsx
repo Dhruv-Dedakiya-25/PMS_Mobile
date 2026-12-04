@@ -231,6 +231,8 @@ export default function FloorDetail() {
   return (
     <Page
       title={floorName}
+      // The property and building are the trail above, so only the code is left to show.
+      right={floor?.code ? <Pill accent="primary" label={floor.code} /> : undefined}
       breadcrumbs={breadcrumbs}
       loading={loading}
       refreshing={refreshing}
@@ -239,18 +241,6 @@ export default function FloorDetail() {
       onRetry={() => fetchData(false)}>
       {floor && (
         <View style={{ gap: space.md }}>
-          <Card style={{ gap: space.xs }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm }}>
-              <AppText variant="bodyLarge" weight="bold" style={{ flex: 1 }}>
-                {floorName}
-              </AppText>
-              {floor.code ? <Pill accent="primary" label={floor.code} /> : null}
-            </View>
-            <AppText variant="caption" tone="secondary">
-              {[propName, bldName].filter(Boolean).join(' • ')}
-            </AppText>
-          </Card>
-
           <SummaryStrip
             items={[
               { label: t('staff.totalUnits'), value: stats.total },

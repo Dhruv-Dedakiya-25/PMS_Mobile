@@ -851,6 +851,7 @@
     "buildingsSection": "楼栋",
     "villasOtherSpaces": "别墅及其他空间",
     "floorsSection": "楼层",
+    "unitTypesSection": "单元类型",
     "otherUnits": "其他单元",
     "buildingDetails": "楼栋详情",
     "floorDetails": "楼层详情",

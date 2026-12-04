@@ -187,6 +187,15 @@ export default function TicketDetail() {
   return (
     <Page
       title={ticket?.ticketNumber || t('staff.ticketDetails')}
+      // The number is the title, so the priority sits beside it rather than in a card below.
+      right={
+        ticket ? (
+          <Pill
+            accent={ticket.priority === 'Emergency' ? 'danger' : ticket.priority === 'High' ? 'warning' : 'primary'}
+            label={ticket.priority}
+          />
+        ) : undefined
+      }
       loading={loading}
       error={error}
       onRetry={() => {
@@ -233,21 +242,6 @@ export default function TicketDetail() {
       {ticket && (
         <View style={{ gap: space.md }}>
           <Card style={{ gap: space.sm }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <AppText variant="bodyLarge" weight="bold">
-                {ticket.ticketNumber}
-              </AppText>
-              <Pill
-                accent={
-                  ticket.priority === 'Emergency'
-                    ? 'danger'
-                    : ticket.priority === 'High'
-                    ? 'warning'
-                    : 'primary'
-                }
-                label={ticket.priority}
-              />
-            </View>
             <AppText variant="caption" tone="secondary">
               {t('staff.category')}: {formatTicketCategory(ticket.category, categories, t, language.code)}
             </AppText>
